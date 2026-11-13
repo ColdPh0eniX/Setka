@@ -83,6 +83,12 @@ struct AppIconView: View {
                 NSWorkspace.shared.activateFileViewerSelecting([item.url])
             }
         }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(item.name)
+        .accessibilityAddTraits(.isButton)
+        .accessibilityHint("Запустить приложение")
+        .accessibilityAction { state.launch(item) }
+        .accessibilityHidden(isBeingDragged)
         .task(id: "\(item.path)-\(item.customIconPath ?? "")-\(Int(iconSide * displayScale))|\(state.iconRevision)") {
             icon = await IconCache.shared.icon(for: item.path,
                                                pixelSize: min(iconSide * displayScale, 256),

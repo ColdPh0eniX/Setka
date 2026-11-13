@@ -69,6 +69,12 @@ struct GroupIconView: View {
             Button("Открыть") { state.openGroupID = group.id }
             Button("Разгруппировать") { state.ungroup(id: group.id) }
         }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(group.name)
+        .accessibilityAddTraits(.isButton)
+        .accessibilityHint("Открыть папку")
+        .accessibilityAction { state.openGroupID = group.id }
+        .accessibilityHidden(isBeingDragged)
         .task(id: "\(group.allAppPaths.prefix(mini * mini).joined())|\(mini)|\(state.iconRevision)") {
             let side = miniSide * displayScale
             for path in group.allAppPaths.prefix(mini * mini) {

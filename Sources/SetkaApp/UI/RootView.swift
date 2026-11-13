@@ -70,6 +70,7 @@ struct RootView: View {
             }
             .blur(radius: state.openGroupID != nil || state.folderDropPrompt != nil
                   || state.showPageManager ? 8 : 0)
+            .accessibilityHidden(state.openGroupID != nil || state.folderDropPrompt != nil || state.showPageManager)
 
             // Раскрытая группа поверх притемнённой сетки.
             if let groupID = state.openGroupID, let group = state.group(withID: groupID) {
@@ -253,6 +254,7 @@ private struct PagesView: View {
                             Color.clear
                         }
                     }
+                    .accessibilityHidden(index != state.currentPage)
                     .frame(width: geo.size.width, height: geo.size.height)
                 }
             }
