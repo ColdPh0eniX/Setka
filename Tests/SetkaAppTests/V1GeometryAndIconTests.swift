@@ -65,3 +65,32 @@ struct V1GeometryAndIconTests {
         #expect(IconCache.customIcon(at: broken.path, pixelSize: 64) == nil)
     }
 }
+
+
+extension V1GeometryAndIconTests {
+    @Test("Прямоугольный значок 2:1 сохраняет пропорции и прозрачные поля")
+    func rectangularIconUsesTransparentAspectFit() throws {
+        let context = CGContext(data: nil, width: 128, height: 64, bitsPerComponent: 8,
+            bytesPerRow: 128 * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        context.setFillColor(CGColor(colorSpace: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                    components: [1, 0, 0.5, 1])!)
+        context.fill(CGRect(x: 0, y: 0, width: 128, height: 64))
+        let source = NSImage(cgImage: context.makeImage()!, size: NSSize(width: 128, height: 64))
+        let icon = IconCache.rasterize(source, size: 64)
+        let bitmap = try #require(icon.representations.first as? NSBitmapImageRep)
+        #expect(bitmap.pixelsWide == 64)
+        #expect(bitmap.pixelsHigh == 64)
+        #expect(IconCache.bitmapCost(icon) == 64 * 64 * 4)
+        // getPixel проверяет исходные sRGB samples. NSColor.colorAt может
+        // применять HDR/display mapping даже к исходному bitmap.
+        func pixel(_ x: Int, _ y: Int) -> [Int] {
+            var rgba = [Int](repeating: 0, count: bitmap.samplesPerPixel)
+            bitmap.getPixel(&rgba, atX: x, y: y)
+            return rgba
+        }
+        #expect(pixel(32, 8) == [0, 0, 0, 0])
+        #expect(pixel(32, 56) == [0, 0, 0, 0])
+        #expect(pixel(32, 32) == [255, 0, 128, 255])
+    }
+}

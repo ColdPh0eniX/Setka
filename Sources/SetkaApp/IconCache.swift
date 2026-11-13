@@ -143,12 +143,18 @@ final class IconCache {
         guard let cg = image.cgImage(forProposedRect: &rect, context: nil, hints: nil),
               let context = CGContext(data: nil, width: pixels, height: pixels,
                   bitsPerComponent: 8, bytesPerRow: pixels * 4,
-                  space: CGColorSpaceCreateDeviceRGB(),
+                  space: CGColorSpace(name: CGColorSpace.sRGB)!,
                   bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else {
             return NSImage(size: NSSize(width: pixels, height: pixels))
         }
         context.interpolationQuality = .high
-        context.draw(cg, in: CGRect(x: 0, y: 0, width: pixels, height: pixels))
+        let side = CGFloat(pixels)
+        let scale = min(side / CGFloat(cg.width), side / CGFloat(cg.height))
+        let width = CGFloat(cg.width) * scale
+        let height = CGFloat(cg.height) * scale
+        context.clear(CGRect(x: 0, y: 0, width: side, height: side))
+        context.draw(cg, in: CGRect(x: (side - width) / 2, y: (side - height) / 2,
+                                   width: width, height: height))
         guard let rendered = context.makeImage() else {
             return NSImage(size: NSSize(width: pixels, height: pixels))
         }
