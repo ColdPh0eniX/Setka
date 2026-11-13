@@ -13,6 +13,7 @@ struct AppIconView: View {
     @State private var hovering = false
     @Environment(\.displayScale) private var displayScale
     @Environment(\.gridIconLimit) private var iconLimit
+    @Environment(\.pageAccessibilityVisible) private var pageAccessibilityVisible
 
     private var node: GridNode { .app(path: item.path) }
     private var isBeingDragged: Bool { drag.draggingNode?.id == node.id }
@@ -88,7 +89,7 @@ struct AppIconView: View {
         .accessibilityAddTraits(.isButton)
         .accessibilityHint("Запустить приложение")
         .accessibilityAction { state.launch(item) }
-        .accessibilityHidden(isBeingDragged)
+        .accessibilityHidden(!pageAccessibilityVisible || isBeingDragged)
         .task(id: "\(item.path)-\(item.customIconPath ?? "")-\(Int(iconSide * displayScale))|\(state.iconRevision)") {
             icon = await IconCache.shared.icon(for: item.path,
                                                pixelSize: min(iconSide * displayScale, 256),

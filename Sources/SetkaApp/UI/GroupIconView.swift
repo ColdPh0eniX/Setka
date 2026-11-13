@@ -13,6 +13,7 @@ struct GroupIconView: View {
     @State private var hovering = false
     @Environment(\.displayScale) private var displayScale
     @Environment(\.gridIconLimit) private var iconLimit
+    @Environment(\.pageAccessibilityVisible) private var pageAccessibilityVisible
 
     private var node: GridNode { .group(group) }
     private var isBeingDragged: Bool { drag.draggingNode?.id == node.id }
@@ -74,7 +75,7 @@ struct GroupIconView: View {
         .accessibilityAddTraits(.isButton)
         .accessibilityHint("Открыть папку")
         .accessibilityAction { state.openGroupID = group.id }
-        .accessibilityHidden(isBeingDragged)
+        .accessibilityHidden(!pageAccessibilityVisible || isBeingDragged)
         .task(id: "\(group.allAppPaths.prefix(mini * mini).joined())|\(mini)|\(state.iconRevision)") {
             let side = miniSide * displayScale
             for path in group.allAppPaths.prefix(mini * mini) {

@@ -250,11 +250,11 @@ private struct PagesView: View {
                     Group {
                         if abs(index - state.currentPage) <= 1 {
                             GridPageView(nodes: drag.displayNodes(nodes, pageIndex: index))
+                                .environment(\.pageAccessibilityVisible, index == state.currentPage)
                         } else {
                             Color.clear
                         }
                     }
-                    .accessibilityHidden(index != state.currentPage)
                     .frame(width: geo.size.width, height: geo.size.height)
                 }
             }
@@ -391,5 +391,18 @@ private struct DraggedNodeView: View {
                 }
             }
         }
+    }
+}
+
+// A structural Group is not an accessibility boundary. The actual card elements
+// consume this page flag; modal folder contents retain the default true value.
+private struct PageAccessibilityVisibleKey: EnvironmentKey {
+    static let defaultValue = true
+}
+
+extension EnvironmentValues {
+    var pageAccessibilityVisible: Bool {
+        get { self[PageAccessibilityVisibleKey.self] }
+        set { self[PageAccessibilityVisibleKey.self] = newValue }
     }
 }
