@@ -1,0 +1,53 @@
+#!/bin/zsh
+# Local candidate only. Never installs, launches or registers an application.
+set -euo pipefail
+ROOT="$(cd "$(dirname "$0")/.." && pwd -P)"
+CONF=release
+REPLACE=0
+typeset -a SWIFT_ARGS
+SWIFT_ARGS=()
+for arg in "$@"; do
+  case "$arg" in
+    --debug) CONF=debug ;;
+    --replace) REPLACE=1 ;;
+    --external-sandbox) SWIFT_ARGS+=(--disable-sandbox) ;;
+    --help) echo 'Support/build-app.sh [--debug] [--replace] [--external-sandbox]'; exit 0 ;;
+    *) echo "Unknown argument: $arg" >&2; exit 2 ;;
+  esac
+done
+DIST="$ROOT/dist"
+[[ ! -L "$DIST" ]] || { echo 'Refusing symlink dist' >&2; exit 1; }
+mkdir -p "$DIST"
+APP="$DIST/Setka.app"
+[[ ! -L "$APP" ]] || { echo 'Refusing symlink app' >&2; exit 1; }
+if [[ -e "$APP" && "$REPLACE" != 1 ]]; then
+  echo 'Candidate exists; review it or use --replace for this local output only' >&2
+  exit 1
+fi
+swift build -c "$CONF" --package-path "$ROOT" "${SWIFT_ARGS[@]}"
+BIN="$(swift build -c "$CONF" --package-path "$ROOT" --show-bin-path "${SWIFT_ARGS[@]}")"
+STAGE="$(mktemp -d "$DIST/.setka-build.XXXXXX")"
+trap 'rm -rf "$STAGE"' EXIT
+BUNDLE="$STAGE/Setka.app"
+mkdir -p "$BUNDLE/Contents/MacOS" "$BUNDLE/Contents/Resources"
+cp "$BIN/Setka" "$BUNDLE/Contents/MacOS/Setka"
+cp "$BIN/setka-cli" "$BUNDLE/Contents/MacOS/setka-cli"
+[[ -d "$BIN/Setka_SetkaApp.bundle" ]] || { echo 'SwiftPM resource bundle is missing' >&2; exit 1; }
+cp -R "$BIN/Setka_SetkaApp.bundle" "$BUNDLE/Contents/Resources/"
+cp "$ROOT/Support/Info.plist" "$BUNDLE/Contents/Info.plist"
+cp "$ROOT/GUIDE.md" "$ROOT/WORKSHOP_STANDARD.md" "$ROOT/THIRD_PARTY.md" "$ROOT/PUBLICATION.md" "$BUNDLE/Contents/Resources/"
+plutil -lint "$BUNDLE/Contents/Info.plist" >/dev/null
+ICONSET="$STAGE/Setka.iconset"
+mkdir -p "$ICONSET"
+for s in 16 32 128 256 512; do
+  sips -z "$s" "$s" "$ROOT/Support/icon-master.png" --out "$ICONSET/icon_${s}x${s}.png" >/dev/null
+  sips -z "$((s*2))" "$((s*2))" "$ROOT/Support/icon-master.png" --out "$ICONSET/icon_${s}x${s}@2x.png" >/dev/null
+done
+iconutil -c icns "$ICONSET" -o "$BUNDLE/Contents/Resources/Setka.icns"
+codesign --force --sign - "$BUNDLE/Contents/MacOS/setka-cli"
+codesign --force --sign - "$BUNDLE"
+codesign --verify --deep --strict "$BUNDLE"
+[[ ! -e "$APP" ]] || rm -rf "$APP"
+mv "$BUNDLE" "$APP"
+echo "Candidate built: $APP"
+echo 'Not installed, launched or registered. This development signature is not notarization.'

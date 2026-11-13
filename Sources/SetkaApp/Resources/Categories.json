@@ -1,0 +1,23 @@
+{
+  "public.app-category.business": "Бизнес",
+  "public.app-category.developer-tools": "Разработка",
+  "public.app-category.education": "Образование",
+  "public.app-category.entertainment": "Развлечения",
+  "public.app-category.finance": "Финансы",
+  "public.app-category.games": "Игры",
+  "public.app-category.graphics-design": "Графика и дизайн",
+  "public.app-category.healthcare-fitness": "Здоровье и фитнес",
+  "public.app-category.lifestyle": "Стиль жизни",
+  "public.app-category.medical": "Медицина",
+  "public.app-category.music": "Музыка",
+  "public.app-category.news": "Новости",
+  "public.app-category.photography": "Фото",
+  "public.app-category.productivity": "Эффективность",
+  "public.app-category.reference": "Справочники",
+  "public.app-category.social-networking": "Соцсети",
+  "public.app-category.sports": "Спорт",
+  "public.app-category.travel": "Путешествия",
+  "public.app-category.utilities": "Утилиты",
+  "public.app-category.video": "Видео",
+  "public.app-category.weather": "Погода"
+}

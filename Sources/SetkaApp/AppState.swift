@@ -1,0 +1,879 @@
+import AppKit
+import SwiftUI
+import SetkaCore
+
+/// Центральное состояние Сетки: раскладка, поиск, страницы, выбор, клавиатура.
+@MainActor
+final class AppState: ObservableObject {
+    static let shared = AppState()
+
+    private let settingsStore: SettingsStore
+    private let layoutStore: LayoutStore
+    private let snapshotWriter: (SetkaState) throws -> String
+    private let recordWriter: (JournalEntry) throws -> Void
+    private let modeWriter: (Bool) -> Bool
+    private let statusUpdater: (Bool) -> Void
+    private let scanOverride: (@Sendable () async -> [AppItem])?
+    private var layoutReloadInProgress = false
+    private var settingsNeedsRecovery = false
+    private var layoutNeedsRecovery = false
+    private var scrollRouting = ScrollGestureRouting()
+    private var scanRevision: UInt = 0
+    private var scanTask: Task<Void, Never>?
+    @Published private(set) var iconRevision = 0
+    @Published private(set) var persistenceError: String?
+    @Published var textEditingIsActive = false
+
+    func dismissPersistenceError() { persistenceError = nil }
+
+    @Published private(set) var appsByPath: [String: AppItem] = [:]
+    @Published private(set) var layout = GridLayout()
+    @Published private(set) var settings = AppSettings()
+    @Published var searchQuery = "" {
+        didSet { if searchQuery != oldValue { currentPage = 0; selectedID = nil } }
+    }
+    @Published var currentPage = 0
+    @Published var selectedID: String?
+    /// Раскрытая группа (этап 4).
+    @Published var openGroupID: String?
+    /// Оверлей на экране: пока скрыт — фоновая анимация заморожена (CPU ≈ 0).
+    @Published var overlayIsVisible = false
+    /// Точка, из которой раскрывается оверлей (иконка в Доке при reopen).
+    @Published var revealAnchor: UnitPoint = .center
+    /// true — раскрытие из Дока (сильный зум), false — мягкое появление (CLI/URL).
+    @Published var revealFromDock = false
+
+    /// Режим 2 («Лана за пультом»). ПРАВДА — файл `control-mode`, не settings.json:
+    /// тот приглашён к ручной правке, и режим в нём поднимался бы по приглашению
+    /// (см. ControlModeStore). Пишется только из `setControlMode`.
+    @Published private(set) var controlMode = false
+
+    /// В settings.json встретился ключ `controlMode` — попытка поднять права
+    /// правкой файла. Значение проигнорировано, но человек об этом узнаёт:
+    /// строка-предупреждение в настройках плюс NSLog из SettingsStore.
+    @Published private(set) var settingsFileMentionsControlMode = false
+
+    init(settingsStore: SettingsStore = SettingsStore(), layoutStore: LayoutStore = LayoutStore(),
+         startWatching: Bool = true,
+         snapshotWriter: @escaping (SetkaState) throws -> String = { try SnapshotStore.takeChecked($0) },
+         recordWriter: @escaping (JournalEntry) throws -> Void = { try Journal.appendChecked($0) },
+         scanOverride: (@Sendable () async -> [AppItem])? = nil,
+         modeReader: () -> Bool = { ControlModeStore.read() },
+         modeWriter: @escaping (Bool) -> Bool = { ControlModeStore.write($0) },
+         statusUpdater: @escaping (Bool) -> Void = { StatusItemController.shared.update(visible: $0) }) {
+        self.settingsStore = settingsStore
+        self.layoutStore = layoutStore
+        self.snapshotWriter = snapshotWriter
+        self.recordWriter = recordWriter
+        self.scanOverride = scanOverride
+        self.modeWriter = modeWriter
+        self.statusUpdater = statusUpdater
+        controlMode = modeReader()
+        settings = settingsStore.load()
+        settingsFileMentionsControlMode = settingsStore.sawControlModeKey
+        if let saved = layoutStore.load() { layout = saved }
+        settingsNeedsRecovery = settingsStore.lastError != nil
+        layoutNeedsRecovery = layoutStore.lastError != nil
+        if settingsNeedsRecovery || layoutNeedsRecovery {
+            persistenceError = "Не удалось загрузить данные; исходные файлы сохранены"
+        }
+        if startWatching {
+            settingsStore.startWatching(onChange: { [weak self] fresh in
+                guard let self else { return }
+                self.applySettings(fresh, persist: false, actor: .file)
+                self.settingsFileMentionsControlMode = self.settingsStore.sawControlModeKey
+            }, onError: { [weak self] message in
+                self?.settingsNeedsRecovery = true
+                self?.persistenceError = message
+            })
+        }
+    }
+
+    var itemsPerPage: Int { settings.columns * settings.rows }
+
+    // MARK: - Страницы
+
+    /// Приложения сетки — без мастерской: у неё своя витрина (полка), и в
+    /// страницы с поиском она не подмешивается, иначе иконка была бы сразу
+    /// в двух местах, а перенос из результатов поиска вернул бы её в layout.json.
+    private var sortedApps: [AppItem] {
+        appsByPath.values
+            .filter { !$0.isDev }
+            .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+    }
+
+    /// Полка мастерской: приложения из манифестов DevApps, по имени.
+    /// Это НЕ часть раскладки — отдельный слой под сеткой, виден на всех страницах.
+    var workshopApps: [AppItem] {
+        appsByPath.values
+            .filter(\.isDev)
+            .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+    }
+
+    var filteredApps: [AppItem] {
+        guard !searchQuery.isEmpty else { return sortedApps }
+        return sortedApps.filter { $0.name.localizedCaseInsensitiveContains(searchQuery) }
+    }
+
+    /// Страницы узлов: при поиске — результаты, иначе — раскладка.
+    var pages: [[GridNode]] {
+        if searchQuery.isEmpty {
+            return layout.pages.map(\.nodes)
+        }
+        let nodes = filteredApps.map { GridNode.app(path: $0.path) }
+        guard !nodes.isEmpty else { return [] }
+        return stride(from: 0, to: nodes.count, by: itemsPerPage).map {
+            Array(nodes[$0 ..< min($0 + itemsPerPage, nodes.count)])
+        }
+    }
+
+    var currentPageNodes: [GridNode] {
+        pages.indices.contains(currentPage) ? pages[currentPage] : []
+    }
+
+    // MARK: - Обратимость: допуск, снимок, журнал
+
+    /// Последние действия НЕ человека — для квитанции в настройках.
+    /// Собирается из наших собственных полей журнала (правило 8).
+    @Published private(set) var receipts: [JournalEntry] = []
+
+    /// Запись, которую сейчас можно отменить кнопкой. nil — откат невозможен
+    /// (нечего откатывать либо состояние с тех пор изменилось).
+    @Published private(set) var undoTarget: JournalEntry?
+
+    /// Счётчик записей в журнал: интерфейс перечитывает квитанцию по его смене,
+    /// а не лезет в файл на каждом кадре.
+    @Published private(set) var journalRevision = 0
+
+    /// Текущее состояние, которое умеет вернуть откат.
+    private var auditState: SetkaState { SetkaState(layout: layout, settings: settings) }
+
+    /// Допуск изменяющей операции в точке применения: гейт режима, запрет для
+    /// необратимых по смыслу операций, гейт объяснения. Отказ пишется в журнал
+    /// здесь же — отказ тоже факт. nil = можно.
+    private func admit(_ operation: SetkaOperation, actor: SetkaActor,
+                       reason: String?, arguments: JournalArguments = .none) -> IPCRefusal? {
+        var refusal = ControlGate.refusal(actor: actor, controlMode: controlMode)
+        // Перестройка раскладки остаётся решением человека даже в режиме 2:
+        // снимок вернёт порядок иконок, но не вернёт потраченное на него время.
+        // Это НЕ непоследовательность — см. SetkaOperation.risk.
+        if refusal == nil, operation.humanOnly, actor != .human { refusal = .required }
+        if refusal == nil { refusal = ReasonGate.refusal(actor: actor, reason: reason) }
+        guard let refusal else { return nil }
+        NSLog("Сетка: отказ %@ актору %@ на операции %@",
+              refusal.rawValue, actor.rawValue, operation.rawValue)
+        note(operation, actor: actor, reason: reason, arguments: arguments,
+             snapshot: nil, stateAfter: nil, result: .refused(refusal))
+        return refusal
+    }
+
+    /// Строка в журнал плюс сигнал интерфейсу перечитать квитанцию.
+    @discardableResult
+    private func note(_ operation: SetkaOperation, actor: SetkaActor, reason: String?,
+                      arguments: JournalArguments = .none, snapshot: String?,
+                      stateAfter: SetkaState?, result: JournalResult) -> Bool {
+        do {
+            try recordWriter(JournalEntry(time: Date(), actor: actor, operation: operation,
+                arguments: arguments, reasonSelfReported: ReasonGate.sanitized(reason),
+                risk: operation.risk, snapshotBefore: snapshot, stateAfter: stateAfter?.hash,
+                result: result))
+            journalRevision &+= 1
+            return true
+        } catch {
+            persistenceError = "Не удалось сохранить журнал операции; проверь данные перед повтором"
+            return false
+        }
+    }
+
+    /// Снимок и запись на диск предшествуют изменению наблюдаемого состояния.
+    private func commit(_ next: SetkaState, operation: SetkaOperation, actor: SetkaActor,
+                        reason: String?, arguments: JournalArguments = .none,
+                        persistSettings: Bool = true, recoveringSettings: Bool = false,
+                        recoveringLayout: Bool = false) -> IPCRefusal? {
+        guard (!settingsNeedsRecovery || recoveringSettings),
+              (!layoutNeedsRecovery || recoveringLayout) else {
+            persistenceError = "Данные требуют восстановления или перечтения. Проверь файлы и явно перечитай их; автоматическая запись заблокирована"
+            return .corrupted
+        }
+        let before = auditState
+        guard next != before else {
+            if recoveringSettings { settingsNeedsRecovery = false }
+            if recoveringLayout { layoutNeedsRecovery = false }
+            if !settingsNeedsRecovery && !layoutNeedsRecovery { persistenceError = nil }
+            return nil
+        }
+        let snapshot: String
+        do { snapshot = try snapshotWriter(before) }
+        catch {
+            persistenceError = "Не удалось сохранить снимок; изменение не применено"
+            return .corrupted
+        }
+        let settingsAlreadyMatches = recoveringSettings && (try? settingsStore.loadChecked()) == next.settings
+        let wroteSettings = persistSettings && next.settings != before.settings && !settingsAlreadyMatches
+        if wroteSettings, !settingsStore.save(next.settings) {
+            persistenceError = "Не удалось сохранить настройки; изменение не применено"
+            return .corrupted
+        }
+        let layoutAlreadyMatches = recoveringLayout && (try? layoutStore.loadChecked()) == next.layout
+        if next.layout != before.layout, !layoutAlreadyMatches, !layoutStore.save(next.layout) {
+            let rollbackOK = !wroteSettings || settingsStore.save(before.settings)
+            persistenceError = rollbackOK
+                ? "Не удалось сохранить раскладку; изменение не применено"
+                : "Настройки записаны частично: откат тоже не удался. Перечитай данные перед повтором"
+            return .corrupted
+        }
+        layout = next.layout
+        settings = next.settings
+        if recoveringSettings { settingsNeedsRecovery = false }
+        if recoveringLayout { layoutNeedsRecovery = false }
+        currentPage = min(currentPage, max(layout.pages.count - 1, 0))
+        statusUpdater(settings.showMenuBarIcon)
+        guard note(operation, actor: actor, reason: reason, arguments: arguments,
+                   snapshot: snapshot, stateAfter: auditState, result: .success) else {
+            return .corrupted
+        }
+        persistenceError = nil
+        return nil
+    }
+
+    /// Перечитать квитанцию: чтение файла уходит на служебную очередь,
+    /// главный поток ждёт только готовый результат.
+    func loadReceipts() async {
+        // Journal.tail сам заходит на служебную очередь — сюда нельзя попасть
+        // с неё же, иначе очередь заклинит на самой себе.
+        let entries = await Task.detached(priority: .utility) {
+            Journal.tail(limit: 200)
+        }.value
+        receipts = Array(entries.filter { $0.actor != .human }.suffix(5).reversed())
+        // Кнопка «Отменить» показывается ровно тогда, когда откат разрешён:
+        // решение принимает та же самая функция, что и внутри самого отката,
+        // чтобы кнопка не обещала того, чего не будет.
+        if case .restore(let target) = UndoPlan.decide(entries: entries,
+                                                       currentStateHash: auditState.hash) {
+            undoTarget = target
+        } else {
+            undoTarget = nil
+        }
+    }
+
+    // MARK: - Настройки
+
+    /// Тумблер режима 2 — единственный путь смены, и он только из настроек.
+    /// Единственное место во всём приложении, которое пишет `control-mode`:
+    /// ни IPC, ни URL-схема, ни перечитывание settings.json сюда не приводят.
+    func setControlMode(_ on: Bool) {
+        guard on != controlMode else { return }
+        guard modeWriter(on) else {
+            persistenceError = "Не удалось сохранить режим управления; режим не изменён"
+            return
+        }
+        controlMode = on
+        persistenceError = nil
+    }
+
+    @discardableResult
+    func applySettings(_ fresh: AppSettings, persist: Bool,
+                       actor: SetkaActor = .human, reason: String? = nil) -> IPCRefusal? {
+        if let refusal = admit(.settings, actor: actor, reason: reason) { return refusal }
+        return commit(auditState.applyingSettings(fresh), operation: .settings,
+                      actor: actor, reason: reason, persistSettings: persist)
+    }
+
+    @discardableResult
+    func rescan(actor: SetkaActor = .human, reason: String? = nil) -> IPCRefusal? {
+        if let refusal = admit(.rescan, actor: actor, reason: reason) { return refusal }
+        guard !layoutReloadInProgress else {
+            note(.rescan, actor: actor, reason: reason, snapshot: nil,
+                 stateAfter: nil, result: .refused(.busy))
+            return .busy
+        }
+        performRescan(operation: .rescan, actor: actor, reason: reason)
+        return nil
+    }
+
+    /// Результат старого скана не заменяет более новый. Снимок берётся при
+    /// применении на main actor, после всех промежуточных изменений человека.
+    private func performRescan(operation: SetkaOperation, actor: SetkaActor,
+                               reason: String?, requestedLayout: GridLayout? = nil,
+                               requestedSettings: AppSettings? = nil) {
+        scanRevision &+= 1
+        if requestedLayout != nil { layoutReloadInProgress = true }
+        let revision = scanRevision
+        let requestedAtHash = auditState.hash
+        let categoriesTable = scanOverride == nil ? Resources.categoriesTable() : [:]
+        let override = scanOverride
+        scanTask = Task { [weak self] in
+            let items = await Task.detached(priority: .userInitiated) {
+                if let override { return await override() }
+                let provider = CategoryProvider(localizedTable: categoriesTable)
+                return AppScanner().scan().map { item in
+                    var enriched = item
+                    let category = provider.category(for: item.url)
+                    enriched.categoryUTI = category.uti
+                    enriched.categoryName = category.name
+                    return enriched
+                }
+            }.value
+            guard let self else { return }
+            defer {
+                if requestedLayout != nil, self.scanRevision == revision { self.layoutReloadInProgress = false }
+            }
+            guard self.scanRevision == revision else { return }
+            if requestedLayout != nil, self.auditState.hash != requestedAtHash {
+                self.note(operation, actor: actor, reason: reason, snapshot: nil,
+                          stateAfter: nil, result: .refused(.expired))
+                return
+            }
+            let targetSettings = requestedSettings?.clamped() ?? self.settings
+            let merged = LayoutMerger.merge(layout: requestedLayout ?? self.layout,
+                scannedPaths: items.map(\.path), itemsPerPage: targetSettings.columns * targetSettings.rows,
+                devPaths: Set(items.filter(\.isDev).map(\.path)))
+            self.appsByPath = Dictionary(items.map { ($0.path, $0) }, uniquingKeysWith: { _, last in last })
+            IconCache.shared.invalidateAll()
+            self.iconRevision &+= 1
+            let before = self.auditState
+            let refusal = self.commit(SetkaState(layout: merged, settings: targetSettings),
+                operation: operation, actor: actor, reason: reason,
+                recoveringSettings: requestedSettings != nil, recoveringLayout: requestedLayout != nil)
+            if refusal == nil, before == self.auditState {
+                self.note(operation, actor: actor, reason: reason, snapshot: nil,
+                          stateAfter: nil, result: .success)
+            }
+            if self.currentPage >= self.pages.count { self.currentPage = max(0, self.pages.count - 1) }
+        }
+    }
+
+    var pendingScanTask: Task<Void, Never>? { scanTask }
+    func waitForPendingScan() async { await scanTask?.value }
+
+    /// Принудительно перечитать settings.json (команда reload-settings).
+    @discardableResult
+    func reloadSettingsFromDisk(actor: SetkaActor = .human,
+                                reason: String? = nil) -> IPCRefusal? {
+        if let refusal = admit(.reloadSettings, actor: actor, reason: reason) { return refusal }
+        guard !layoutReloadInProgress else { return .busy }
+        do {
+            let fresh = try settingsStore.loadChecked()
+            settingsFileMentionsControlMode = settingsStore.sawControlModeKey
+            if layoutNeedsRecovery {
+                let recoveredLayout = try layoutStore.loadChecked()
+                performRescan(operation: .reloadSettings, actor: actor, reason: reason,
+                    requestedLayout: recoveredLayout, requestedSettings: fresh)
+                return nil
+            }
+            return commit(auditState.applyingSettings(fresh), operation: .reloadSettings,
+                          actor: actor, reason: reason, persistSettings: false, recoveringSettings: true)
+        } catch {
+            settingsNeedsRecovery = true
+            persistenceError = "Не удалось перечитать настройки; прежнее состояние сохранено"
+            return .corrupted
+        }
+    }
+
+    /// Перечитать layout.json (команда reload-layout — внешнее редактирование
+    /// раскладки скриптами/ИИ). После загрузки — свежий скан, чтобы подобрать
+    /// новые приложения и вычистить исчезнувшие.
+    /// nil — раскладка перечитана; иначе отказ из закрытого словаря.
+    @discardableResult
+    func reloadLayoutFromDisk(actor: SetkaActor = .human,
+                              reason: String? = nil) -> IPCRefusal? {
+        if let refusal = admit(.reloadLayout, actor: actor, reason: reason) { return refusal }
+        guard !layoutReloadInProgress else { return .busy }
+        do {
+            let fresh = try layoutStore.loadChecked()
+            // Защищаем также обычный внешний импорт: следующий rescan не
+            // должен сохранить старую память поверх ещё не принятого файла.
+            layoutNeedsRecovery = true
+            let recoveredSettings = settingsNeedsRecovery ? try settingsStore.loadChecked() : nil
+            if recoveredSettings != nil { settingsFileMentionsControlMode = settingsStore.sawControlModeKey }
+            performRescan(operation: .reloadLayout, actor: actor, reason: reason,
+                          requestedLayout: fresh, requestedSettings: recoveredSettings)
+            return nil
+        } catch {
+            layoutNeedsRecovery = true
+            persistenceError = "Не удалось перечитать раскладку; прежнее состояние сохранено"
+            return .corrupted
+        }
+    }
+
+    /// Заново по алфавиту (существующие страницы и группы теряются).
+    ///
+    /// Только рукой Антона. Снимок теперь есть, и раскладку откат вернёт —
+    /// но операция остаётся необратимой ПО СМЫСЛУ, поэтому `admit` отказывает
+    /// всем, кроме человека, словом `нужно` (нужно решение человека).
+    @discardableResult
+    func rebuildAlphabetical(actor: SetkaActor = .human,
+                             reason: String? = nil) -> IPCRefusal? {
+        if let refusal = admit(.rebuildAlphabetical, actor: actor, reason: reason) {
+            return refusal
+        }
+        let items = sortedApps.map { (path: $0.path, name: $0.name) }
+        let next = CategoryLayoutBuilder.alphabetical(items: items, itemsPerPage: itemsPerPage)
+        let refusal = commit(SetkaState(layout: next, settings: settings), operation: .rebuildAlphabetical,
+                             actor: actor, reason: reason)
+        if refusal == nil { currentPage = 0 }
+        return refusal
+    }
+
+    /// Заново по категориям: страница = категория (существующая раскладка теряется).
+    /// Тоже только рукой — см. `rebuildAlphabetical`.
+    @discardableResult
+    func rebuildByCategories(actor: SetkaActor = .human,
+                             reason: String? = nil) -> IPCRefusal? {
+        if let refusal = admit(.rebuildByCategories, actor: actor, reason: reason) {
+            return refusal
+        }
+        let items = sortedApps.map {
+            (path: $0.path, name: $0.name, category: $0.categoryName ?? "Другое")
+        }
+        let next = CategoryLayoutBuilder.byCategories(items: items, itemsPerPage: itemsPerPage)
+        let refusal = commit(SetkaState(layout: next, settings: settings), operation: .rebuildByCategories,
+                             actor: actor, reason: reason)
+        if refusal == nil { currentPage = 0 }
+        return refusal
+    }
+
+    // MARK: - Откат
+
+    /// Вернуть состояние из снимка. Сам изменяющая операция — гейт как у прочих.
+    ///
+    /// ЗАЩИТА ОТ ОТКАТА ЧУЖОЙ РАБОТЫ. По умолчанию откатывается последняя
+    /// откатываемая запись журнала. Перед восстановлением текущее состояние
+    /// сверяется с отпечатком, который эта запись оставила в поле `state_after`.
+    /// Совпало — с тех пор никто ничего не менял, восстанавливать безопасно.
+    /// Не совпало — Антон (или кто-то ещё) уже переставил иконки после действия
+    /// ИИ, и восстановление снимка стёрло бы ЕГО работу. Тогда отказ `срок`:
+    /// снимок протух, и мы не трогаем ничего.
+    ///
+    /// nil — откат выполнен; иначе отказ из закрытого словаря.
+    @discardableResult
+    func undo(actor: SetkaActor = .human, reason: String? = nil,
+              entryID: String? = nil) -> IPCRefusal? {
+        let arguments = JournalArguments(entry: entryID)
+        if let refusal = admit(.undo, actor: actor, reason: reason, arguments: arguments) {
+            return refusal
+        }
+        // Снимки и журнал пишутся на служебной очереди; дожидаемся её, иначе
+        // можно прочитать журнал без только что дописанной строки.
+        SetkaAudit.flush()
+        let entries = Journal.tail(limit: 200)
+
+        // Решение (в том числе защита от отката чужой работы) живёт в ядре
+        // и покрыто тестами — см. UndoPlan.decide.
+        let decision = UndoPlan.decide(entries: entries, currentStateHash: auditState.hash,
+                                       requestedEntryID: entryID)
+        guard case .restore(let target) = decision else {
+            guard case .refuse(let refusal) = decision else { return nil }
+            return refuseUndo(refusal, actor: actor, reason: reason, arguments: arguments)
+        }
+        guard let snapshotID = target.snapshotBefore,
+              let snapshot = SnapshotStore.read(id: snapshotID) else {
+            return refuseUndo(.corrupted, actor: actor, reason: reason, arguments: arguments)
+        }
+
+        // Снимок перед самим откатом: откат отката = возврат вперёд.
+        let refusal = commit(snapshot.state, operation: .undo, actor: actor, reason: reason,
+                             arguments: JournalArguments(entry: target.id))
+        if refusal == nil { selectedID = nil; openGroupID = nil }
+        return refusal
+    }
+
+    private func refuseUndo(_ refusal: IPCRefusal, actor: SetkaActor, reason: String?,
+                            arguments: JournalArguments) -> IPCRefusal {
+        NSLog("Сетка: откат отказан кодом %@", refusal.rawValue)
+        note(.undo, actor: actor, reason: reason, arguments: arguments,
+             snapshot: nil, stateAfter: nil, result: .refused(refusal))
+        return refusal
+    }
+
+    /// Имя текущей страницы (страницы-категории именованы).
+    var currentPageName: String? {
+        guard searchQuery.isEmpty,
+              layout.pages.indices.contains(currentPage) else { return nil }
+        return layout.pages[currentPage].name
+    }
+
+    // MARK: - Группы
+
+    func group(withID id: String) -> GroupNode? {
+        LayoutOps.findGroup(id: id, in: layout)
+    }
+
+    // MARK: - Страницы: создание при переносе, очистка пустых, управление
+
+    /// Пустая страница в конец — когда иконку тянут за правый край последней.
+    func createTrailingPageForDrag() {
+        guard DragController.shared.isDragging, searchQuery.isEmpty else { return }
+        guard let last = layout.pages.last, !last.nodes.isEmpty else { return }
+        updateLayout { $0.pages.append(Page()) }
+    }
+
+    /// Страницы без иконок исчезают (кроме единственной).
+    func cleanupEmptyPages() {
+        guard folderDropPrompt == nil else { return } // дождаться решения диалога
+        updateLayout { layout in
+            guard layout.pages.count > 1 else { return }
+            layout.pages.removeAll { $0.nodes.isEmpty }
+            if layout.pages.isEmpty { layout.pages = [Page()] }
+        }
+        currentPage = min(currentPage, max(pages.count - 1, 0))
+    }
+
+    /// Поменять страницы местами (менеджер страниц). «Главная» следует за своей страницей.
+    func movePage(from: Int, to: Int) {
+        guard layout.pages.indices.contains(from), layout.pages.indices.contains(to),
+              from != to else { return }
+        updateLayout { $0.pages.swapAt(from, to) }
+        var fresh = settings
+        if fresh.homePage == from { fresh.homePage = to }
+        else if fresh.homePage == to { fresh.homePage = from }
+        if fresh != settings { applySettings(fresh, persist: true) }
+        if currentPage == from { currentPage = to }
+        else if currentPage == to { currentPage = from }
+    }
+
+    func renamePage(_ index: Int, to name: String) {
+        guard layout.pages.indices.contains(index) else { return }
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        updateLayout { $0.pages[index].name = trimmed.isEmpty ? nil : trimmed }
+    }
+
+    func setHomePage(_ index: Int) {
+        var fresh = settings
+        fresh.homePage = index
+        applySettings(fresh, persist: true)
+    }
+
+    /// Менеджер страниц открыт.
+    @Published var showPageManager = false
+
+    // MARK: - Диалог «папка на папку»
+
+    struct FolderDropPrompt: Equatable {
+        let draggedID: String
+        let targetID: String
+        let draggedName: String
+        let targetName: String
+        let canNest: Bool
+    }
+
+    @Published var folderDropPrompt: FolderDropPrompt?
+
+    func presentFolderDropPrompt(draggedID: String, targetID: String) {
+        guard let dragged = group(withID: draggedID),
+              let target = group(withID: targetID) else { return }
+        folderDropPrompt = FolderDropPrompt(
+            draggedID: draggedID,
+            targetID: targetID,
+            draggedName: dragged.name,
+            targetName: target.name,
+            canNest: LayoutOps.canNest(draggedID: draggedID, into: targetID, in: layout)
+        )
+    }
+
+    func resolveFolderDrop(merge: Bool) {
+        guard let prompt = folderDropPrompt else { return }
+        updateLayout { layout in
+            if merge {
+                LayoutOps.mergeGroups(draggedID: prompt.draggedID,
+                                      into: prompt.targetID, in: &layout)
+            } else {
+                LayoutOps.nestGroup(draggedID: prompt.draggedID,
+                                    into: prompt.targetID, in: &layout)
+            }
+        }
+        folderDropPrompt = nil
+        cleanupEmptyPages()
+    }
+
+    func cancelFolderDrop() {
+        folderDropPrompt = nil
+        cleanupEmptyPages()
+    }
+
+    func renameGroup(id: String, to name: String) {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        updateLayout { layout in
+            guard let (p, i) = LayoutOps.locate(nodeID: "group:\(id)", in: layout),
+                  case .group(var group) = layout.pages[p].nodes[i] else { return }
+            group.name = trimmed
+            layout.pages[p].nodes[i] = .group(group)
+        }
+    }
+
+    /// Разгруппировать: содержимое группы встаёт на её место (работает и для вложенных).
+    func ungroup(id: String) {
+        updateLayout { layout in
+            guard let group = LayoutOps.findGroup(id: id, in: layout) else { return }
+            if let parentID = LayoutOps.parentGroupID(of: id, in: layout) {
+                LayoutOps.mutateGroup(id: parentID, in: &layout) { p in
+                    var parent = p
+                    if let i = parent.children.firstIndex(where: { $0.id == "group:\(id)" }) {
+                        parent.children.replaceSubrange(i ... i, with: group.children)
+                    }
+                    return parent
+                }
+            } else if let (p, i) = LayoutOps.locate(nodeID: "group:\(id)", in: layout) {
+                layout.pages[p].nodes.replaceSubrange(i ... i, with: group.children)
+            }
+        }
+        if openGroupID == id { openGroupID = nil }
+    }
+
+    /// Индекс ячейки страницы под точкой (для выноса из группы).
+    func dropIndexOnPage(at point: CGPoint) -> Int? {
+        DragController.shared.pageMetrics.indexAt(point)
+    }
+
+    /// Изменение раскладки (drag-and-drop, группы) с автосохранением.
+    /// Из интерфейса актор всегда `человек` — отсюда значение по умолчанию.
+    @discardableResult
+    func updateLayout(actor: SetkaActor = .human, reason: String? = nil,
+                      _ transform: (inout GridLayout) -> Void) -> Bool {
+        guard admit(.layout, actor: actor, reason: reason) == nil else { return false }
+        var copy = layout
+        transform(&copy)
+        // Раскладка не изменилась — ни снимка, ни строки в журнале. Этот путь
+        // дёргается спекулятивно (уборка пустых страниц после каждого переноса),
+        // и пустые снимки вытеснили бы из кольца настоящие.
+        guard copy != layout else { return false }
+        return commit(SetkaState(layout: copy, settings: settings), operation: .layout,
+                      actor: actor, reason: reason) == nil
+    }
+
+    // MARK: - Запуск
+
+    func launch(_ item: AppItem) {
+        let config = NSWorkspace.OpenConfiguration()
+        config.activates = true
+        NSWorkspace.shared.openApplication(at: item.url, configuration: config)
+        OverlayController.shared.hide()
+    }
+
+    var keyboardNodes: [GridNode] {
+        if let id = openGroupID, let group = group(withID: id) { return group.children }
+        return currentPageNodes
+    }
+
+    private func activateSelection() {
+        let nodes = keyboardNodes
+        guard let node = nodes.first(where: { $0.id == selectedID }) ?? nodes.first else { return }
+        switch node {
+        case .app(let path):
+            if let item = appsByPath[path] { launch(item) }
+        case .group(let group):
+            openGroupID = group.id
+        }
+    }
+
+    // MARK: - Показ/скрытие
+
+    func willShow() {
+        scrollRouting.reset()
+        searchQuery = ""
+        selectedID = nil
+        openGroupID = nil
+        showPageManager = false
+        currentPage = min(settings.homePage, max(pages.count - 1, 0))
+        if appsByPath.isEmpty { rescan() }
+    }
+
+    // MARK: - Клавиатура
+
+    /// Esc: шаг назад — диалог → менеджер страниц → группа → поиск → закрытие.
+    func handleEscape() {
+        if folderDropPrompt != nil {
+            cancelFolderDrop()
+        } else if showPageManager {
+            showPageManager = false
+        } else if let groupID = openGroupID {
+            // Из вложенной группы возвращаемся в родительскую.
+            openGroupID = LayoutOps.parentGroupID(of: groupID, in: layout)
+        } else if !searchQuery.isEmpty {
+            searchQuery = ""
+        } else {
+            OverlayController.shared.hide()
+        }
+    }
+
+    /// true — событие обработано и дальше не идёт.
+    func handleKey(_ event: NSEvent) -> Bool {
+        // Имя папки/страницы редактирует TextField, не глобальная навигация.
+        guard !textEditingIsActive else { return false }
+        let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        if flags.contains(.command) || flags.contains(.control) { return false }
+
+        switch event.keyCode {
+        case 53: // Esc
+            handleEscape()
+            return true
+        case 36, 76: // Return / Enter
+            activateSelection()
+            return true
+        case 123: moveSelection(dx: -1, dy: 0); return true
+        case 124: moveSelection(dx: 1, dy: 0); return true
+        case 125: moveSelection(dx: 0, dy: 1); return true
+        case 126: moveSelection(dx: 0, dy: -1); return true
+        case 116: if openGroupID == nil { goToPage(currentPage - 1) }; return true // Page Up
+        case 121: if openGroupID == nil { goToPage(currentPage + 1) }; return true // Page Down
+        case 48: // Tab — следующая страница
+            if openGroupID == nil {
+                goToPage(event.modifierFlags.contains(.shift) ? currentPage - 1 : currentPage + 1)
+            }
+            return true
+        default:
+            // Символы и Backspace идут в фокусированное поле поиска.
+            return false
+        }
+    }
+
+    func goToPage(_ index: Int) {
+        let clamped = min(max(index, 0), max(pages.count - 1, 0))
+        guard clamped != currentPage else { return }
+        currentPage = clamped
+        selectedID = nil
+    }
+
+    private func moveSelection(dx: Int, dy: Int) {
+        let nodes = keyboardNodes
+        guard !nodes.isEmpty else { return }
+        let inGroup = openGroupID != nil
+        let cols = inGroup ? 4 : settings.columns
+
+        guard let idx = nodes.firstIndex(where: { $0.id == selectedID }) else {
+            selectedID = nodes[0].id
+            return
+        }
+
+        let col = idx % cols + dx
+        let row = idx / cols + dy
+
+        if col < 0 {
+            if !inGroup, currentPage > 0 {
+                goToPage(currentPage - 1)
+                selectedID = currentPageNodes.last?.id
+            }
+            return
+        }
+        if col >= cols {
+            if !inGroup, currentPage < pages.count - 1 {
+                goToPage(currentPage + 1)
+                selectedID = currentPageNodes.first?.id
+            }
+            return
+        }
+        guard row >= 0 else { return }
+
+        let newIdx = row * cols + col
+        if newIdx < nodes.count {
+            selectedID = nodes[newIdx].id
+        } else if dy > 0 {
+            selectedID = nodes.last?.id
+        }
+    }
+
+    // MARK: - Прокрутка: страницы «прилипают» к пальцам, доводка на отпускании
+
+    private var dragAccumulator: CGFloat = 0
+    private var lastDragDelta: CGFloat = 0
+
+    @discardableResult
+    func handleScroll(_ event: NSEvent) -> Bool {
+        var point = event.locationInWindow
+        if let view = event.window?.contentView {
+            point = view.convert(point, from: nil)
+            if !view.isFlipped { point.y = view.bounds.height - point.y }
+        }
+        if scrollRouting.routesToShelf(phase: event.phase, momentum: event.momentumPhase,
+            insideShelf: DragController.shared.shelfFrame.contains(point)) { return false }
+        // Инерция тачпада игнорируется: страница выбрана в момент отпускания.
+        guard event.momentumPhase.isEmpty else { return true }
+
+        // Горизонтальный свайп приоритетен; вертикальный тоже листает.
+        let delta = abs(event.scrollingDeltaX) >= abs(event.scrollingDeltaY)
+            ? event.scrollingDeltaX
+            : event.scrollingDeltaY
+
+        if event.phase.contains(.began) {
+            dragAccumulator = 0
+            lastDragDelta = 0
+        } else if event.phase.contains(.changed) {
+            dragAccumulator += delta
+            lastDragDelta = delta
+            PagingState.shared.dragOffset = rubberBanded(dragAccumulator)
+        } else if event.phase.contains(.ended) || event.phase.contains(.cancelled) {
+            settlePages()
+        } else if event.phase.isEmpty {
+            // Колесо мыши шлёт события без фаз — дискретное перелистывание.
+            if delta <= -3 { goToPage(currentPage + 1) }
+            else if delta >= 3 { goToPage(currentPage - 1) }
+        }
+        return true
+    }
+
+    /// Панорамирование зажатой ЛКМ по пустому месту (как свайп тачпадом).
+    func panPages(accumulated: CGFloat) {
+        lastDragDelta = accumulated - dragAccumulator
+        dragAccumulator = accumulated
+        PagingState.shared.dragOffset = rubberBanded(accumulated)
+    }
+
+    func endPanPages() {
+        settlePages()
+    }
+
+    /// За краями первой/последней страницы движение вязнет (резинка).
+    private func rubberBanded(_ raw: CGFloat) -> CGFloat {
+        let width = max(PagingState.shared.width, 1)
+        let total = -CGFloat(currentPage) * width + raw
+        let minTotal = -CGFloat(max(pages.count - 1, 0)) * width
+        if total > 0 {
+            return raw - total + total * 0.25
+        }
+        if total < minTotal {
+            let excess = total - minTotal
+            return raw - excess + excess * 0.25
+        }
+        return raw
+    }
+
+    /// Отпускание: открывается страница, занявшая большую часть экрана (или флик).
+    private func settlePages() {
+        let paging = PagingState.shared
+        let width = max(paging.width, 1)
+        let fraction = -paging.dragOffset / width
+        var target = currentPage + Int(fraction.rounded())
+        if target == currentPage {
+            if lastDragDelta < -8, fraction > 0.03 { target += 1 }
+            else if lastDragDelta > 8, fraction < -0.03 { target -= 1 }
+        }
+        target = min(max(target, 0), max(pages.count - 1, 0))
+
+        dragAccumulator = 0
+        lastDragDelta = 0
+        withAnimation(.spring(duration: 0.32, bounce: 0.14)) {
+            currentPage = target
+            paging.dragOffset = 0
+        }
+        selectedID = nil
+    }
+}
+
+/// Назначение жеста фиксируется в began и сохраняется через ended в momentum.
+/// Колесо без фаз имеет отдельное назначение на каждое событие.
+struct ScrollGestureRouting {
+    private var shelf: Bool?
+    mutating func reset() { shelf = nil }
+    mutating func routesToShelf(phase: NSEvent.Phase, momentum: NSEvent.Phase,
+                               insideShelf: Bool) -> Bool {
+        if phase.contains(.began) || (phase.isEmpty && momentum.isEmpty) || shelf == nil {
+            shelf = insideShelf
+        }
+        let result = shelf ?? false
+        if phase.contains(.cancelled) || momentum.contains(.ended) || momentum.contains(.cancelled) {
+            shelf = nil
+        }
+        return result
+    }
+}
