@@ -250,6 +250,8 @@ private struct PagesView: View {
                     Group {
                         if abs(index - state.currentPage) <= 1 {
                             GridPageView(nodes: drag.displayNodes(nodes, pageIndex: index))
+                                .accessibilityElement(children: .contain)
+                                .accessibilityHidden(index != state.currentPage)
                                 .environment(\.pageAccessibilityVisible, index == state.currentPage)
                         } else {
                             Color.clear
