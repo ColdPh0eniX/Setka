@@ -71,6 +71,13 @@ struct PageMiniature: View {
     @Environment(\.setkaPalette) private var theme
     @State private var images: [String: Image] = [:]
 
+    @MainActor
+    private static func previewIcon(_ app: AppItem, size: CGFloat) async -> Image {
+        let image = await IconCache.shared.icon(for: app.path, pixelSize: size,
+                                                customIconFile: app.customIconPath)
+        return Image(nsImage: image)
+    }
+
     var body: some View {
         Canvas { context, size in
             let field = CGRect(origin: .zero, size: size).insetBy(dx: 0, dy: size.height * 0.07)
@@ -103,7 +110,8 @@ struct PageMiniature: View {
             }
         }
         .task(id: plan) {
-            var icons: [String: Image] = [:]
+            var jobs: [(AppItem, CGFloat)] = []
+            var seen = Set<String>()
             for tile in plan.tiles {
                 let paths: [String]
                 let size: CGFloat
@@ -117,14 +125,32 @@ struct PageMiniature: View {
                 }
                 for path in paths {
                     guard !Task.isCancelled else { return }
-                    guard let app = apps[path], icons[path] == nil else { continue }
-                    let image = await IconCache.shared.icon(for: path, pixelSize: size,
-                                                            customIconFile: app.customIconPath)
-                    icons[path] = Image(nsImage: image)
+                    guard let app = apps[path], seen.insert(path).inserted else { continue }
+                    jobs.append((app, size))
                 }
             }
-            guard !Task.isCancelled else { return }
-            images = icons
+
+            // At most two outstanding requests per miniature, sharing IconCache's
+            // bounded queue. A slow bundle must not blank the rest of the preview.
+            await withTaskGroup(of: (String, Image).self) { group in
+                var next = 0
+                var icons: [String: Image] = [:]
+                var lastPaint = ContinuousClock.now
+                while !Task.isCancelled {
+                    while next < jobs.count && next - icons.count < 2 {
+                        let (app, size) = jobs[next]
+                        next += 1
+                        group.addTask { (app.path, await Self.previewIcon(app, size: size)) }
+                    }
+                    guard let (path, image) = await group.next(), !Task.isCancelled else { break }
+                    icons[path] = image
+                    if icons.count >= jobs.count - 1 || lastPaint.duration(to: .now) >= .milliseconds(50) {
+                        images = icons
+                        lastPaint = .now
+                    }
+                }
+                if !Task.isCancelled && jobs.isEmpty { images = [:] }
+            }
         }
     }
 }

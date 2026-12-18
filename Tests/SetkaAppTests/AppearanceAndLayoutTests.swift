@@ -81,6 +81,39 @@ import Testing
         #expect(fixture.entries.count == (failure ? 0 : 1))
     }
 
+    @Test("Swapping real pages preserves the single result and keyboard cursor of a search")
+    func moveDuringSearch() async throws {
+        let fixture = try Phase2RuntimeTests.Fixture()
+        let pages = [Page(nodes: [.app(path: "/A.app")]), Page(nodes: [.app(path: "/B.app")])]
+        try #require(fixture.layout.save(GridLayout(pages: pages)))
+        let state = fixture.state(scan: {
+            [AppItem(path: "/A.app", name: "Alpha", bundleID: nil),
+             AppItem(path: "/B.app", name: "Bravo", bundleID: nil)]
+        })
+        state.rescan()
+        await state.waitForPendingScan()
+        state.searchQuery = "Bravo"
+        state.showPageManager = true
+        #expect(state.movePage(from: 0, to: 1))
+        state.showPageManager = false
+        #expect(state.currentPage == 0)
+        #expect(state.currentPageNodes == [.app(path: "/B.app")])
+        #expect(state.settings.homePage == 1)
+    }
+
+    @Test("A saved swap follows the page even when writing the journal failed")
+    func swapWithUnrecordedJournal() throws {
+        let fixture = try Phase2RuntimeTests.Fixture()
+        let a = Page(name: "Первая", nodes: [.app(path: "/A.app")])
+        let b = Page(name: "Вторая", nodes: [.app(path: "/B.app")])
+        try #require(fixture.layout.save(GridLayout(pages: [a, b])))
+        let state = fixture.state(journalFails: true)
+        #expect(state.movePage(from: 0, to: 1))
+        #expect(try fixture.layout.loadChecked().pages == [b, a])
+        #expect(state.currentPage == 1 && state.settings.homePage == 1)
+        #expect(state.persistenceError != nil && fixture.entries.isEmpty)
+    }
+
     @Test("The shelf is capped only by the viewport, never by column count")
     func independentShelf() {
         let viewport = CGSize(width: 1280, height: 720)

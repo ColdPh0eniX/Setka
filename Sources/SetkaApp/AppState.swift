@@ -168,7 +168,8 @@ final class AppState: ObservableObject {
     }
 
     var currentPageNodes: [GridNode] {
-        pages.indices.contains(currentPage) ? pages[currentPage] : []
+        let visible = pages
+        return visible.indices.contains(currentPage) ? visible[currentPage] : []
     }
 
     // Предпросмотр живёт отдельно от сохранённых настроек и состояния IPC.
@@ -273,6 +274,7 @@ final class AppState: ObservableObject {
                 arguments: arguments, reasonSelfReported: ReasonGate.sanitized(reason),
                 risk: operation.risk, snapshotBefore: snapshot, stateAfter: stateAfter?.hash,
                 result: result))
+            undoTarget = nil
             journalRevision &+= 1
             return true
         } catch {
@@ -322,7 +324,8 @@ final class AppState: ObservableObject {
         settings = next.settings
         if recoveringSettings { settingsNeedsRecovery = false }
         if recoveringLayout { layoutNeedsRecovery = false }
-        currentPage = min(currentPage, max(layout.pages.count - 1, 0))
+        let pageCount = searchQuery.isEmpty ? layout.pages.count : pages.count
+        currentPage = min(currentPage, max(pageCount - 1, 0))
         statusUpdater(settings.showMenuBarIcon)
         guard note(operation, actor: actor, reason: reason, arguments: arguments,
                    snapshot: snapshot, stateAfter: auditState, result: .success) else {
@@ -335,11 +338,13 @@ final class AppState: ObservableObject {
     /// Перечитать квитанцию: чтение файла уходит на служебную очередь,
     /// главный поток ждёт только готовый результат.
     func loadReceipts() async {
+        let revision = journalRevision
         // Journal.tail сам заходит на служебную очередь — сюда нельзя попасть
         // с неё же, иначе очередь заклинит на самой себе.
         let entries = await Task.detached(priority: .utility) {
             Journal.tail(limit: 200)
         }.value
+        guard !Task.isCancelled, revision == journalRevision else { return }
         receipts = Array(entries.filter { $0.actor != .human }.suffix(5).reversed())
         // Кнопка «Отменить» показывается ровно тогда, когда откат разрешён:
         // решение принимает та же самая функция, что и внутри самого отката,
@@ -625,8 +630,11 @@ final class AppState: ObservableObject {
         next.layout.pages.swapAt(from, to)
         next.settings.homePage = destination(settings.homePage)
         let selected = destination(currentPage)
-        guard commit(next, operation: .layout, actor: .human, reason: nil) == nil else { return false }
-        currentPage = selected
+        // The layout can be saved before a journal failure. Keep the warning, but
+        // follow the applied page. Search has an independent cursor.
+        _ = commit(next, operation: .layout, actor: .human, reason: nil)
+        guard auditState == next else { return false }
+        if searchQuery.isEmpty { currentPage = selected }
         return true
     }
 

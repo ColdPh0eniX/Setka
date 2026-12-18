@@ -342,7 +342,7 @@ struct SettingsView: View {
             // подходит к текущему состоянию.
             if let target = state.undoTarget {
                 Button("Отменить: \(target.operation.title.lowercased())") {
-                    state.undo()
+                    state.undo(entryID: target.id)
                 }
             } else {
                 Text("Отменять нечего: снимка под текущее состояние нет.")
