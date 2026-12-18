@@ -94,6 +94,20 @@ struct BetaCheckTests {
         #expect(again.automatic)
     }
 
+    @Test("Повторное включение автопроверки не переключает релиз на бету при перезапуске")
+    func reenableAutomaticOnNewProfile() throws {
+        let suite = "setka-checks-\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let first = BetaUpdates(defaults: defaults) { _ in nil }
+        #expect(first.channel == .release)
+        first.automatic = false
+        first.automatic = true
+        let restored = BetaUpdates(defaults: defaults) { _ in nil }
+        #expect(restored.channel == .release)
+        #expect(restored.automatic)
+    }
+
     @Test("После смены канала скрываются и старое предложение, и запоздалый ответ беты")
     func noBetaOfferOnRelease() async throws {
         let suite = "setka-checks-\(UUID())"
@@ -111,6 +125,8 @@ struct BetaCheckTests {
         updates.channel = .beta
         let pending = try #require(updates.check())
         updates.channel = .release
+        #expect(pending.isCancelled)
+        #expect(!updates.checking)
         updates.channel = .beta
         await pending.value
         #expect(!updates.checking)

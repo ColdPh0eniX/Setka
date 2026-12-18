@@ -63,6 +63,7 @@ final class BetaUpdates: ObservableObject {
     private let defaults: UserDefaults
     private let fetch: @Sendable (UpdateChannel) async throws -> BetaRelease?
     private var revision: UInt = 0
+    private var activeCheck: Task<Void, Never>?
     private static let channelKey = "updateChannel"
     private static let automaticKey = "automaticBetaChecks"
 
@@ -76,6 +77,9 @@ final class BetaUpdates: ObservableObject {
             guard oldValue != channel else { return }
             defaults.set(channel.rawValue, forKey: Self.channelKey)
             revision &+= 1
+            activeCheck?.cancel()
+            activeCheck = nil
+            checking = false
             state = BetaCheckState()
         }
     }
@@ -92,6 +96,7 @@ final class BetaUpdates: ObservableObject {
             return try await BetaRelease.fetchPublic(beta: channel == .beta)
         } catch BetaRelease.FeedError.notPublic where channel == .beta {
             // Only an explicit beta opt-in can fall back to the private GitHub CLI.
+            try Task.checkCancellation()
             return try await Task.detached(priority: .utility) { try BetaRelease.fetch() }.value
         }
     }) {
@@ -100,6 +105,10 @@ final class BetaUpdates: ObservableObject {
         let saved = defaults.object(forKey: Self.automaticKey) as? Bool
         channel = .restored(channel: defaults.string(forKey: Self.channelKey), legacyAutomatic: saved)
         automatic = saved ?? true
+        // Migrate once. A later change of the automatic switch is not a beta opt-in.
+        if defaults.string(forKey: Self.channelKey) != channel.rawValue {
+            defaults.set(channel.rawValue, forKey: Self.channelKey)
+        }
     }
 
     func checkIfDue() {
@@ -112,14 +121,22 @@ final class BetaUpdates: ObservableObject {
         guard !checking else { return nil }
         let requested = channel, requestRevision = revision
         checking = true
-        return Task(priority: .utility) {
-            defer { checking = false }
+        let task = Task(priority: .utility) {
+            defer {
+                if requestRevision == revision {
+                    activeCheck = nil
+                    checking = false
+                }
+            }
+            guard !Task.isCancelled else { return }
             let result: Result<BetaRelease?, Error>
             do { result = .success(try await fetch(requested)) }
             catch { result = .failure(error) }
-            guard requestRevision == revision, requested == channel else { return }
+            guard !Task.isCancelled, requestRevision == revision, requested == channel else { return }
             state.complete(result, installedBuild: Self.build, at: .now, channel: requested)
         }
+        activeCheck = task
+        return task
     }
 }
 
