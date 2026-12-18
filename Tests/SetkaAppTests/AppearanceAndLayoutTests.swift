@@ -132,6 +132,21 @@ import Testing
         #expect(routing.action(.rightMouseUp, point: outside, panel: nil) == .consume)
     }
 
+    @Test("A rejected shelf launch never becomes a persistence failure")
+    func unavailableShortcut() throws {
+        let fixture = try Phase2RuntimeTests.Fixture()
+        let state = fixture.state()
+        let before = state.layout
+        let missing = AppItem(path: fixture.root.appendingPathComponent("Missing.app").path,
+                              name: "Демо", bundleID: nil, isDev: true)
+        state.launch(missing)
+        #expect(state.launchError?.contains("Демо") == true)
+        #expect(state.persistenceError == nil)
+        #expect(state.layout == before && fixture.entries.isEmpty)
+        state.dismissLaunchError()
+        #expect(state.launchError == nil)
+    }
+
     @Test("The shelf is capped only by the viewport, never by column count")
     func independentShelf() {
         let viewport = CGSize(width: 1280, height: 720)

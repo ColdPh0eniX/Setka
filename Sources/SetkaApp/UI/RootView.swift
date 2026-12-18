@@ -193,6 +193,26 @@ private struct GridOverlay: View {
                     .transition(.scale(scale: 0.94).combined(with: .opacity))
             }
         }
+        .overlay(alignment: .topLeading) {
+            // A launch failure belongs to this presentation, never to the saved layout.
+            if let message = state.launchError, !isCovered, state.persistenceError == nil {
+                HStack(spacing: 10) {
+                    Image(systemName: "exclamationmark.triangle").foregroundStyle(theme.accent)
+                    Text(message).font(.ui(13)).fixedSize(horizontal: false, vertical: true)
+                    Button { state.dismissLaunchError() } label: {
+                        Image(systemName: "xmark").frame(width: 24, height: 24)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Закрыть сообщение")
+                }
+                .foregroundStyle(theme.text)
+                .padding(.horizontal, 12).padding(.vertical, 8)
+                .frame(maxWidth: min(390, max(0, viewport.size.width - 48)), alignment: .leading)
+                .background(theme.panel, in: RoundedRectangle(cornerRadius: 14))
+                .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(theme.border))
+                .padding(.leading, 24).padding(.top, viewport.size.width > 1180 ? 18 : 96)
+            }
+        }
         .overlay(alignment: .trailing) {
             if previewing {
                 ZStack(alignment: .trailing) {

@@ -45,6 +45,10 @@ final class AppState: ObservableObject {
     private var scanTask: Task<Void, Never>?
     @Published private(set) var iconRevision = 0
     @Published private(set) var persistenceError: String?
+    @Published private(set) var launchError: String?
+    private var launchRevision: UInt = 0
+
+    func dismissLaunchError() { launchError = nil }
     @Published var textEditingIsActive = false
 
     func dismissPersistenceError() { persistenceError = nil }
@@ -754,17 +758,29 @@ final class AppState: ObservableObject {
     // MARK: - Запуск
 
     func launch(_ item: AppItem) {
-        // A shelf item can outlive a removed binding or a replaced application.
+        launchRevision &+= 1
+        let request = launchRevision
+        launchError = nil
+        // Check the approved path again. Never follow a different shortcut as a fallback.
         if item.isDev && !DevApps.permitsWorkshopLaunch(at: item.url, appID: item.appID) {
-            if persistenceError == nil {
-                persistenceError = "Ярлык «\(item.name)» изменился. Проверь путь и разрешение мастерской."
-            }
+            launchError = FileManager.default.fileExists(atPath: item.path)
+                ? "Не удалось подтвердить путь к «\(item.name)». Проверь привязку на полке."
+                : "«\(item.name)» не найдено по пути из карточки. Обнови ярлык на полке."
             return
         }
         let config = NSWorkspace.OpenConfiguration()
         config.activates = true
-        NSWorkspace.shared.openApplication(at: item.url, configuration: config)
-        OverlayController.shared.hide()
+        NSWorkspace.shared.openApplication(at: item.url, configuration: config) { [weak self] app, error in
+            let opened = app != nil && error == nil
+            Task { @MainActor in
+                guard let self, self.launchRevision == request else { return }
+                if opened {
+                    OverlayController.shared.hide()
+                } else {
+                    self.launchError = "macOS не удалось открыть «\(item.name)». Проверь приложение."
+                }
+            }
+        }
     }
 
     var keyboardNodes: [GridNode] {
@@ -786,6 +802,9 @@ final class AppState: ObservableObject {
     // MARK: - Показ/скрытие
 
     func willShow() {
+        // A late completion must not hide a newly opened grid.
+        launchRevision &+= 1
+        launchError = nil
         resetScrolling()
         searchQuery = ""
         selectedID = nil

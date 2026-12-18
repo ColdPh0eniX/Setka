@@ -28,6 +28,13 @@ public struct AppScanner: Sendable {
             let resolved = url.resolvingSymlinksInPath().path
             let index: Int
             if let existing = indexByPath[resolved] {
+                // A link in Applications can point to the same bundle. Its path
+                // is not the path the shelf approved. Keep one item, but use the
+                // manifest URL for status, activation and the final permission check.
+                if items[existing].path != url.path {
+                    guard let approved = makeItem(url: url) else { continue }
+                    items[existing] = approved
+                }
                 index = existing
             } else {
                 guard let item = makeItem(url: url) else { continue }

@@ -69,6 +69,50 @@ struct WorkshopBindingsTests {
         }
     }
 
+    @Test("An Applications link cannot replace the approved project or bound path",
+          arguments: [false, true])
+    func duplicateLinks(useBinding: Bool) throws {
+        try isolated { f in
+            let fm = FileManager.default
+            let apps = f.root.appendingPathComponent("Applications")
+            let link = apps.appendingPathComponent("Мираж.app")
+            let target = useBinding ? f.app : f.projects.appendingPathComponent("Мираж/Мираж.app")
+            if !useBinding {
+                try fm.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try fm.copyItem(at: f.app, to: target)
+            }
+            try fm.createDirectory(at: apps, withIntermediateDirectories: true)
+            try fm.createSymbolicLink(at: link, withDestinationURL: target)
+            let card = try #require(f.accepted(DevAppManifest(name: "Мираж", path: target.path,
+                appID: f.id, stage: "release", version: "1.26")))
+            let scanner = AppScanner()
+            let scanned = scanner.scan(roots: [apps, apps], extraManifests: [card])
+            #expect(scanned.count == 1)
+            let item = try #require(scanned.first)
+            #expect(item.isDev && item.name == "Мираж" && item.stage == "release" && item.version == "1.26")
+            #expect(item.path == target.path)
+            #expect(WorkshopCardQuery.lookup(path: target.path, in: scanned, workshopEnabled: true).loaded)
+            #expect(!WorkshopCardQuery.lookup(path: link.path, in: scanned, workshopEnabled: true).loaded)
+            let launch = DevAppManifest(path: item.url.path, appID: item.appID)
+            #expect(f.accepted(launch) != nil)
+            #expect(f.accepted(DevAppManifest(path: link.path, appID: item.appID)) == nil)
+
+            // Redirecting an unrelated shortcut cannot redirect a previously loaded card.
+            let other = f.root.appendingPathComponent("Other.app")
+            try fm.copyItem(at: f.app, to: other)
+            try fm.removeItem(at: link)
+            try fm.createSymbolicLink(at: link, withDestinationURL: other)
+            #expect(item.url.resolvingSymlinksInPath().path == target.resolvingSymlinksInPath().path)
+            if useBinding {
+                try f.writePolicy([])
+            } else {
+                try fm.removeItem(at: target)
+                try fm.createSymbolicLink(at: target, withDestinationURL: other)
+            }
+            #expect(f.accepted(launch) == nil)
+        }
+    }
+
     @Test("An exact binding accepts only its bundle and normalizes stage, without a custom icon")
     func exactIdentity() throws {
         try isolated { f in
