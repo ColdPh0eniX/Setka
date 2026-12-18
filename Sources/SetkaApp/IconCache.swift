@@ -34,8 +34,15 @@ final class IconCache {
         buckets.first { $0 >= pixelSize } ?? buckets.last!
     }
 
-    private static func key(_ path: String, _ bucket: CGFloat) -> NSString {
-        "\(path)|\(Int(bucket))|\(fingerprint(path))" as NSString
+    /// Metadata access can block on a system privacy dialog. Use the same
+    /// bounded queue as image loading, even when an icon may already be cached.
+    func metadataKey(_ path: String, bucket: CGFloat,
+                     read: @escaping @Sendable (String) -> String = IconCache.fingerprint) async -> String {
+        await withCheckedContinuation { continuation in
+            queue.addOperation {
+                continuation.resume(returning: "\(path)|\(Int(bucket))|\(read(path))")
+            }
+        }
     }
 
     /// Иконка нужного размера; при промахе — фоновая загрузка и растеризация.
@@ -67,8 +74,11 @@ final class IconCache {
     func icon(for path: String, pixelSize: CGFloat, customIconFile: String? = nil) async -> NSImage {
         let bucket = Self.bucket(for: pixelSize)
         // Кастомная иконка (DevApps) кэшируется по своему пути.
-        let key = Self.key(customIconFile ?? path, bucket)
         let requestedGeneration = generation
+        let key = await metadataKey(customIconFile ?? path, bucket: bucket) as NSString
+        guard generation == requestedGeneration else {
+            return await icon(for: path, pixelSize: pixelSize, customIconFile: customIconFile)
+        }
         if let hit = cache.object(forKey: key) { return hit }
         let box = await withCheckedContinuation { (cont: CheckedContinuation<UncheckedSendableBox<NSImage>, Never>) in
             queue.addOperation {
@@ -87,12 +97,6 @@ final class IconCache {
         }
         cache.setObject(box.value, forKey: key, cost: Self.bitmapCost(box.value))
         return box.value
-    }
-
-    func invalidate(path: String) {
-        for bucket in Self.buckets {
-            cache.removeObject(forKey: Self.key(path, bucket))
-        }
     }
 
     func invalidateAll() {

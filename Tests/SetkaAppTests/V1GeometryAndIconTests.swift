@@ -94,3 +94,12 @@ extension V1GeometryAndIconTests {
         #expect(pixel(32, 32) == [255, 0, 128, 255])
     }
 }
+
+@Test("Cached icon metadata is never read on the UI thread")
+@MainActor
+func iconMetadataRunsOffMainThread() async {
+    let key = await IconCache.shared.metadataKey("/example.png", bucket: 64) { _ in
+        Thread.isMainThread ? "blocked-main" : "worker"
+    }
+    #expect(key == "/example.png|64|worker")
+}
