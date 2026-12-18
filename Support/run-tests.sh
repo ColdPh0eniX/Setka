@@ -19,10 +19,14 @@ try:
     shutil.copy2(source / 'Package.swift', copy / 'Package.swift')
     test_sockets = workspace / 'ipc-tests'
     test_sockets.mkdir()
+    # Always exercise the same denial rules, including on a Mac with no Setka profile.
+    control = workspace / 'blocked-data' / 'settings.json'
+    control.parent.mkdir()
+    control.write_text('{}')
     blocked = [home / 'Library/Application Support/Setka',
                home / 'Library/Application Support/Setka2',
                pathlib.Path('/Applications/Setka.app'),
-               pathlib.Path('/Applications/Setka2.app')]
+               pathlib.Path('/Applications/Setka2.app'), control.parent]
     quote = lambda value: json.dumps(str(value), ensure_ascii=False)
     profile = '(version 1)\n(allow default)\n(deny network*)\n'
     for path in blocked:
@@ -46,7 +50,10 @@ try:
                 raise RuntimeError('Isolation preflight did not deny ' + name)
         elif result.returncode:
             raise RuntimeError('Isolation preflight failed: ' + name + '\n' + result.stderr)
-    probe('live-data-read', 'open(' + repr(str(blocked[0] / 'settings.json')) + ',"rb").read(1)', True)
+    probe('blocked-data-read', 'open(' + repr(str(control)) + ',"rb").close()', True)
+    live_settings = blocked[0] / 'settings.json'
+    if live_settings.is_file():
+        probe('live-data-read', 'open(' + repr(str(live_settings)) + ',"rb").close()', True)
     probe('live-source-write-open', 'import os;os.open(' + repr(str(source / 'Package.swift')) + ',os.O_WRONLY)', True)
     probe('tcp-outbound', 'import socket;socket.socket().connect(("127.0.0.1",49231))', True)
     socket_path = str(test_sockets / 'preflight.sock')

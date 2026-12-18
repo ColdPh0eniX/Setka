@@ -21,7 +21,7 @@ jobs:
 
   beta:
     needs: verify
-    if: github.event_name == 'push' && github.ref_type == 'tag' && github.event.repository.private
+    if: github.event_name == 'push' && github.ref_type == 'tag' && github.event.repository.private && github.repository == 'ColdPh0eniX/Setka'
     permissions:
       contents: write
     runs-on: macos-26
@@ -39,11 +39,25 @@ jobs:
           [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-beta\.[1-9][0-9]*$ ]]
           test "$(uname -m)" = arm64
           Support/build-app.sh
-          ditto -c -k --keepParent dist/Setka.app "Setka-$version-beta.$build-arm64.zip"
+          archive="$RUNNER_TEMP/Setka-$version-beta.$build-arm64.zip"
+          ditto -c -k --norsrc --keepParent dist/Setka.app "$archive"
+          unpacked="$(mktemp -d "$RUNNER_TEMP/beta.XXXXXX")"
+          ditto -x -k "$archive" "$unpacked"
+          app="$unpacked/Setka.app"
+          diff -qr dist/Setka.app "$app"
+          codesign --verify --deep --strict "$app"
+          for file in Setka setka-cli; do
+            test -x "$app/Contents/MacOS/$file"
+            lipo "$app/Contents/MacOS/$file" -verify_arch arm64
+          done
+          test "$(plutil -extract CFBundleIdentifier raw "$app/Contents/Info.plist")" = ru.setka.app
       - name: Разместить закрытый бета-выпуск
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          test "$(gh repo view "$GITHUB_REPOSITORY" --json visibility --jq .visibility)" = PRIVATE
-          gh release create "$GITHUB_REF_NAME" Setka-*-arm64.zip --verify-tag --prerelease --generate-notes --title "Сетка ${GITHUB_REF_NAME#v}"
+          archive="$RUNNER_TEMP/Setka-${GITHUB_REF_NAME#v}-arm64.zip"
+          test "$(gh api "repos/$GITHUB_REPOSITORY" --jq .private)" = true
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_REF_NAME" --jq .sha)" = "$(git rev-parse HEAD)"
+          gh release create "$GITHUB_REF_NAME" "$archive" --repo "$GITHUB_REPOSITORY" \
+            --verify-tag --prerelease --generate-notes --title "Сетка ${GITHUB_REF_NAME#v}"
