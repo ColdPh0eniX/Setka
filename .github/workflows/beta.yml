@@ -1,0 +1,49 @@
+name: Сетка для macOS
+on:
+  push:
+    branches: [main]
+    tags: ['v*-beta.*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: macos-26
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - run: Support/run-tests.sh
+      - run: Support/build-app.sh
+
+  beta:
+    needs: verify
+    if: github.event_name == 'push' && github.ref_type == 'tag' && github.event.repository.private
+    permissions:
+      contents: write
+    runs-on: macos-26
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - name: Проверить версию и собрать архив
+        run: |
+          set -euo pipefail
+          version="$(plutil -extract CFBundleShortVersionString raw Support/Info.plist)"
+          build="$(plutil -extract CFBundleVersion raw Support/Info.plist)"
+          [[ "$GITHUB_REF_NAME" == "v$version-beta.$build" ]]
+          [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-beta\.[1-9][0-9]*$ ]]
+          test "$(uname -m)" = arm64
+          Support/build-app.sh
+          ditto -c -k --keepParent dist/Setka.app "Setka-$version-beta.$build-arm64.zip"
+      - name: Разместить закрытый бета-выпуск
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(gh repo view "$GITHUB_REPOSITORY" --json visibility --jq .visibility)" = PRIVATE
+          gh release create "$GITHUB_REF_NAME" Setka-*-arm64.zip --verify-tag --prerelease --generate-notes --title "Сетка ${GITHUB_REF_NAME#v}"

@@ -7,8 +7,9 @@ struct WorkshopShelfView: View {
     @ObservedObject private var state = AppState.shared
 
     var body: some View {
-        WorkshopShelfContent(items: state.workshopApps, iconSize: min(CGFloat(state.settings.iconSize), iconLimit),
-                             launch: { state.launch($0) }, refreshKey: "\(state.overlayIsVisible)|\(state.iconRevision)")
+        WorkshopShelfContent(items: state.workshopApps, iconSize: min(CGFloat(state.settingsForPresentation.iconSize), iconLimit),
+                             launch: { state.launch($0) }, refreshKey: "\(state.overlayIsVisible)|\(state.iconRevision)",
+                             previewingGridSettings: state.settingsPreview != nil)
             .background(GeometryReader { geo in
                 Color.clear
                     .onAppear { DragController.shared.shelfFrame = geo.frame(in: .named("root")) }
@@ -26,6 +27,7 @@ struct WorkshopShelfContent: View {
     let iconSize: CGFloat
     var launch: (AppItem) -> Void = { _ in }
     var refreshKey = ""
+    var previewingGridSettings = false
     var loadsRuntimeFacts = true
     var snapshotContentOnly = false
     @State private var expanded = false
@@ -63,7 +65,8 @@ struct WorkshopShelfContent: View {
         HStack(alignment: .top, spacing: 14) {
             ForEach(visible) { item in
                 WorkshopItemView(item: item, side: iconSize, loadsRuntimeFacts: loadsRuntimeFacts,
-                                 refreshKey: refreshKey, launch: { launch(item) })
+                                 refreshKey: refreshKey, previewingGridSettings: previewingGridSettings,
+                                 launch: { launch(item) })
             }
         }.padding(.horizontal, 6).padding(.vertical, 6)
     }
@@ -75,12 +78,18 @@ private struct WorkshopItemView: View {
     let side: CGFloat
     let loadsRuntimeFacts: Bool
     let refreshKey: String
+    let previewingGridSettings: Bool
     let launch: () -> Void
     @State private var icon: NSImage?
+    @State private var loadedBucket: CGFloat?
     @State private var age: String?
     @State private var hovering = false
     @Environment(\.displayScale) private var displayScale
     private var stage: WorkshopStage? { item.stage.flatMap(WorkshopStage.init(manifestValue:)) }
+    private var iconBucket: CGFloat {
+        if previewingGridSettings { return loadedBucket ?? 128 }
+        return IconCache.bucket(for: side * displayScale)
+    }
 
     var body: some View {
         Button(action: launch) {
@@ -121,22 +130,24 @@ private struct WorkshopItemView: View {
                 Button("Открыть папку проекта") { NSWorkspace.shared.activateFileViewerSelecting([project]) }
             }
         }
-        .task(id: "\(item.path)|\(item.customIconPath ?? "")|\(Int(side * displayScale))|\(refreshKey)") {
+        .task(id: "\(item.path)|\(item.customIconPath ?? "")|\(Int(iconBucket))|\(refreshKey)") {
             guard loadsRuntimeFacts else { return }
             let path = item.path
+            let bucket = iconBucket
             let facts = await Task.detached(priority: .utility) {
                 (own: WorkshopFacts.bundleHasOwnIcon(bundlePath: path), date: WorkshopFacts.buildDate(bundlePath: path))
             }.value
             guard !Task.isCancelled else { return }
             age = facts.date.map { WorkshopFacts.humanAge(from: $0) }
             if item.customIconPath != nil || facts.own {
-                let loaded = await IconCache.shared.icon(for: item.path, pixelSize: min(side * displayScale, 256),
+                let loaded = await IconCache.shared.icon(for: item.path, pixelSize: bucket,
                                                          customIconFile: item.customIconPath)
                 guard !Task.isCancelled else { return }
                 icon = loaded
             } else {
                 icon = nil
             }
+            loadedBucket = bucket
         }
     }
 }

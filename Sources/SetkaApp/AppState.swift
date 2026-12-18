@@ -2,6 +2,26 @@ import AppKit
 import SwiftUI
 import SetkaCore
 
+struct GridSettingsDraft: Equatable {
+    var columns: Int
+    var rows: Int
+    var iconSize: Double
+
+    init(_ settings: AppSettings) {
+        columns = settings.columns
+        rows = settings.rows
+        iconSize = settings.iconSize
+    }
+
+    func merging(into settings: AppSettings, changedFrom base: Self) -> AppSettings {
+        var merged = settings
+        if columns != base.columns { merged.columns = columns }
+        if rows != base.rows { merged.rows = rows }
+        if iconSize != base.iconSize { merged.iconSize = iconSize }
+        return merged.clamped()
+    }
+}
+
 /// Центральное состояние Сетки: раскладка, поиск, страницы, выбор, клавиатура.
 @MainActor
 final class AppState: ObservableObject {
@@ -29,6 +49,9 @@ final class AppState: ObservableObject {
     @Published private(set) var appsByPath: [String: AppItem] = [:]
     @Published private(set) var layout = GridLayout()
     @Published private(set) var settings = AppSettings()
+    @Published private(set) var settingsPreview: GridSettingsDraft?
+    @Published private(set) var backgroundImageRevision = 0
+    private var settingsPreviewBase: GridSettingsDraft?
     @Published var searchQuery = "" {
         didSet { if searchQuery != oldValue { currentPage = 0; selectedID = nil } }
     }
@@ -110,6 +133,13 @@ final class AppState: ObservableObject {
             .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
     }
 
+    /// Read only: uses the last loaded shelf snapshot even when the shelf is hidden.
+    func workshopCardStatus(path: String) -> IPCResponse {
+        guard WorkshopCardQuery.accepts(path: path) else { return .refused(.required) }
+        return IPCResponse(ok: true, workshopCard: WorkshopCardQuery.lookup(
+            path: path, in: workshopApps, workshopEnabled: settings.showWorkshop))
+    }
+
     var filteredApps: [AppItem] {
         guard !searchQuery.isEmpty else { return sortedApps }
         return sortedApps.filter { $0.name.localizedCaseInsensitiveContains(searchQuery) }
@@ -120,6 +150,10 @@ final class AppState: ObservableObject {
         if searchQuery.isEmpty {
             return layout.pages.map(\.nodes)
         }
+        return searchPages(itemsPerPage: itemsPerPage)
+    }
+
+    func searchPages(itemsPerPage: Int) -> [[GridNode]] {
         let nodes = filteredApps.map { GridNode.app(path: $0.path) }
         guard !nodes.isEmpty else { return [] }
         return stride(from: 0, to: nodes.count, by: itemsPerPage).map {
@@ -129,6 +163,62 @@ final class AppState: ObservableObject {
 
     var currentPageNodes: [GridNode] {
         pages.indices.contains(currentPage) ? pages[currentPage] : []
+    }
+
+    // Предпросмотр живёт отдельно от сохранённых настроек и состояния IPC.
+    var settingsForPresentation: AppSettings {
+        guard let settingsPreview, let settingsPreviewBase else { return settings }
+        return settingsPreview.merging(into: settings, changedFrom: settingsPreviewBase)
+    }
+
+    var hasGridSettingsChanges: Bool { settingsForPresentation != settings }
+
+    var layoutForSettingsPreview: GridLayout {
+        auditState.applyingSettings(settingsForPresentation).layout
+    }
+
+    func openSettingsPreview() {
+        guard settingsPreview == nil else { return }
+        openGroupID = nil
+        showPageManager = false
+        folderDropPrompt = nil
+        textEditingIsActive = false
+        resetGridSettingsPreview()
+    }
+
+    func changeGridSettingsPreview(_ draft: GridSettingsDraft) {
+        guard settingsPreview != nil, GridSettingsDraft(settingsForPresentation) != draft else { return }
+        settingsPreviewBase = GridSettingsDraft(settings)
+        settingsPreview = draft
+    }
+
+    func resetGridSettingsPreview() {
+        let draft = GridSettingsDraft(settings)
+        settingsPreviewBase = draft
+        settingsPreview = draft
+    }
+
+    func closeSettingsPreview() {
+        guard settingsPreview != nil else { return }
+        settingsPreviewBase = nil
+        settingsPreview = nil
+    }
+
+    @discardableResult
+    func applyGridSettingsPreview() -> Bool {
+        guard hasGridSettingsChanges else { return true }
+        let target = settingsForPresentation
+        applySettings(target, persist: true)
+        guard settings == target else { return false }
+        resetGridSettingsPreview()
+        return true
+    }
+
+    func setBackgroundImage(path: String) {
+        var fresh = settings
+        fresh.background = .image(path: path)
+        applySettings(fresh, persist: true)
+        if settings.background == fresh.background { backgroundImageRevision &+= 1 }
     }
 
     // MARK: - Обратимость: допуск, снимок, журнал
@@ -683,7 +773,9 @@ final class AppState: ObservableObject {
 
     /// Esc: шаг назад — диалог → менеджер страниц → группа → поиск → закрытие.
     func handleEscape() {
-        if folderDropPrompt != nil {
+        if settingsPreview != nil {
+            closeSettingsPreview()
+        } else if folderDropPrompt != nil {
             cancelFolderDrop()
         } else if showPageManager {
             showPageManager = false
@@ -699,6 +791,11 @@ final class AppState: ObservableObject {
 
     /// true — событие обработано и дальше не идёт.
     func handleKey(_ event: NSEvent) -> Bool {
+        if settingsPreview != nil {
+            guard event.keyCode == 53 else { return false }
+            closeSettingsPreview()
+            return true
+        }
         // Имя папки/страницы редактирует TextField, не глобальная навигация.
         guard !textEditingIsActive else { return false }
         let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
@@ -780,6 +877,7 @@ final class AppState: ObservableObject {
 
     @discardableResult
     func handleScroll(_ event: NSEvent) -> Bool {
+        guard settingsPreview == nil else { return false }
         var point = event.locationInWindow
         if let view = event.window?.contentView {
             point = view.convert(point, from: nil)

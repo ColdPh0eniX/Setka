@@ -12,13 +12,24 @@ struct SearchBarView: View {
                 .font(.system(size: 13, weight: .medium))
                 .foregroundStyle(Theme.textDim)
 
-            TextField("Поиск", text: $state.searchQuery)
+            TextField("Поиск", text: $state.searchQuery, prompt: Text(verbatim: ""))
                 .textFieldStyle(.plain)
                 .font(.ui(14))
                 .foregroundStyle(Theme.text)
                 .tint(Theme.accent)
+                .accessibilityLabel("Поиск")
                 .focused($focused)
-                .frame(width: 210)
+                .frame(width: 210, height: 22)
+                .overlay(alignment: .leading) {
+                    if state.searchQuery.isEmpty {
+                        Text("Поиск")
+                            .font(.ui(14))
+                            .foregroundStyle(Theme.textDim)
+                            .padding(.leading, 5)
+                            .allowsHitTesting(false)
+                            .accessibilityHidden(true)
+                    }
+                }
 
             Button {
                 state.searchQuery = ""
@@ -45,7 +56,10 @@ struct SearchBarView: View {
         .onTapGesture { focused = true }
         .onAppear { focused = true }
         .onChange(of: state.overlayIsVisible) {
-            if state.overlayIsVisible { focused = true }
+            if state.overlayIsVisible && state.settingsPreview == nil { focused = true }
+        }
+        .onChange(of: state.settingsPreview != nil) {
+            focused = state.overlayIsVisible && state.settingsPreview == nil
         }
     }
 }

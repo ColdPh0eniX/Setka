@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// Безрамочное окно обязано явно уметь становиться key, иначе клавиатура не работает.
 final class OverlayPanel: NSPanel {
@@ -26,6 +27,7 @@ final class OverlayController: NSObject, NSWindowDelegate {
     private var isPresenting = false
     private var presentationRevision: UInt = 0
     private var savedPresentationOptions: NSApplication.PresentationOptions?
+    private var backgroundPicker: NSOpenPanel?
 
     func show(fromDock: Bool = false) {
         hideWork?.cancel(); hideWork = nil
@@ -37,6 +39,7 @@ final class OverlayController: NSObject, NSWindowDelegate {
         }
         let panel = self.panel ?? makePanel()
         AppState.shared.willShow()
+        BetaUpdates.shared.checkIfDue()
         let screen = screenUnderCursor()
         panel.setFrame(screen.frame, display: true)
 
@@ -76,7 +79,9 @@ final class OverlayController: NSObject, NSWindowDelegate {
         let revision = presentationRevision
         isPresenting = false
         // Сначала анимация растворения, потом настоящий orderOut.
+        AppState.shared.closeSettingsPreview()
         AppState.shared.overlayIsVisible = false
+        backgroundPicker?.cancel(nil)
         hideWork?.cancel()
         let work = DispatchWorkItem { [weak self] in
             MainActor.assumeIsolated {
@@ -114,18 +119,58 @@ final class OverlayController: NSObject, NSWindowDelegate {
 
     var isVisible: Bool { panel?.isVisible == true }
 
+    func openSettings() {
+        if !isVisible || hideWork != nil { show() }
+        DragController.shared.cancel()
+        PagingState.shared.dragOffset = 0
+        AppState.shared.openSettingsPreview()
+    }
+
+    func chooseBackgroundImage() {
+        guard let panel, panel.isVisible, backgroundPicker == nil else { return }
+        let picker = NSOpenPanel()
+        picker.allowedContentTypes = [.image]
+        picker.allowsMultipleSelection = false
+        picker.message = "Выберите фоновое изображение"
+        picker.prompt = "Выбрать"
+        backgroundPicker = picker
+        NotificationCenter.default.addObserver(self, selector: #selector(backgroundPickerDidResignKey(_:)),
+                                               name: NSWindow.didResignKeyNotification, object: picker)
+        let revision = presentationRevision
+        picker.beginSheetModal(for: panel) { [weak self, weak picker] result in
+            guard let self, let picker, self.backgroundPicker === picker else { return }
+            NotificationCenter.default.removeObserver(self, name: NSWindow.didResignKeyNotification, object: picker)
+            picker.orderOut(nil)
+            self.backgroundPicker = nil
+            guard self.presentationRevision == revision, AppState.shared.settingsPreview != nil else { return }
+            if result == .OK, let url = picker.url {
+                AppState.shared.setBackgroundImage(path: url.path)
+            }
+        }
+    }
+
+    @objc private func backgroundPickerDidResignKey(_ notification: Notification) {
+        guard let picker = backgroundPicker, notification.object as? NSWindow === picker else { return }
+        DispatchQueue.main.async { [weak self, weak picker] in
+            guard let self, let picker, self.backgroundPicker === picker,
+                  !picker.isKeyWindow, self.panel?.isKeyWindow != true, !NSApp.isActive else { return }
+            self.hide()
+        }
+    }
+
     // MARK: - NSWindowDelegate
 
     // Уход фокуса в другое приложение (Cmd-Tab и т.п.) закрывает Сетку, как Launchpad.
     func windowDidResignKey(_ notification: Notification) {
         NSLog("Setka overlay resign: presenting=%d active=%d key=%d", isPresenting, NSApp.isActive, panel?.isKeyWindow ?? false)
-        guard !isPresenting else { return }
+        guard !isPresenting, backgroundPicker == nil else { return }
         let revision = presentationRevision
         // Смена политики может отправить resign перед передачей фокуса панели.
         // Проверяем итоговое состояние в следующей итерации главной очереди.
         DispatchQueue.main.async { [weak self] in
             guard let self, self.presentationRevision == revision,
-                  !self.isPresenting, self.panel?.isKeyWindow != true else { return }
+                  !self.isPresenting, self.backgroundPicker == nil,
+                  self.panel?.isKeyWindow != true else { return }
             self.hide()
         }
     }
@@ -163,11 +208,18 @@ final class OverlayController: NSObject, NSWindowDelegate {
     /// Локальные мониторы: клавиатура (поиск с ходу, стрелки, Enter, Esc) и прокрутка (страницы).
     private func installMonitors() {
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-            guard let self, self.isVisible else { return event }
+            guard let self, self.backgroundPicker == nil, let panel = self.panel, panel.isVisible,
+                  event.window === panel else { return event }
+            if event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command,
+               event.charactersIgnoringModifiers == "," {
+                self.openSettings()
+                return nil
+            }
             return AppState.shared.handleKey(event) ? nil : event
         }
         scrollMonitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self] event in
-            guard let self, self.isVisible else { return event }
+            guard let self, let panel = self.panel, panel.isVisible,
+                  event.window === panel else { return event }
             return AppState.shared.handleScroll(event) ? nil : event
         }
     }

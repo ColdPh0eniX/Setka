@@ -18,7 +18,10 @@ setka — управление Сеткой из терминала.
   reload-layout     перечитать layout.json (после внешнего редактирования)
   undo [id]         откатить последнюю изменяющую операцию
                     (id — идентификатор записи журнала, если она последняя)
+  check-updates     проверить выпуски бета-канала на GitHub без установки
   status            состояние (JSON)
+  status --path <absolute.app>
+                    одна карточка загруженной полки; не показ и не запуск
   validate-manifest <file.json>
                     локальная проверка карточки без запуска и сокета
   help              эта справка
@@ -39,6 +42,20 @@ var arguments = Array(CommandLine.arguments.dropFirst())
 guard let first = arguments.first, first != "help", first != "--help", first != "-h" else {
     print(usage)
     exit(arguments.isEmpty ? 1 : 0)
+}
+
+if first == "check-updates" {
+    guard arguments.count == 1 else { fail("Использование: setka check-updates") }
+    do {
+        if let latest = try BetaRelease.fetch() {
+            print("Бета · \(latest.tag) · \(latest.page.absoluteString)")
+        } else {
+            print("В канале пока нет бета-сборок для этого Mac.")
+        }
+        exit(0)
+    } catch {
+        fail(error.localizedDescription)
+    }
 }
 
 // This branch is deliberately before IPC construction and launch fallback.
@@ -74,6 +91,16 @@ guard let command = IPCCommand(rawValue: first) else {
     fail("Неизвестная команда: \(first)\n\n\(usage)")
 }
 
+// Validate all addressed status arguments before constructing the client.
+let statusPath: String?
+if command == .status {
+    do { statusPath = try StatusArguments.path(in: Array(arguments.dropFirst())) }
+    catch { fail("Нужно: setka status [--path /absolute/path/App.app]; путь точный, без ./../ и ссылочных подстановок") }
+} else {
+    if arguments.contains("--path") { fail("--path поддерживает только status") }
+    statusPath = nil
+}
+
 // --reason "текст" — необязательное объяснение; вырезаем его из аргументов,
 // чтобы позиционные разбирались как раньше.
 var reason: String?
@@ -99,7 +126,7 @@ if command == .undo, arguments.count > 1 {
     entry = arguments[1]
 }
 
-let request = IPCRequest(command: command, page: page, reason: reason, entry: entry)
+let request = IPCRequest(command: command, page: page, reason: reason, entry: entry, path: statusPath)
 let client = IPCClient()
 
 func send() throws -> IPCResponse {
@@ -150,6 +177,16 @@ do {
 }
 
 func report(_ response: IPCResponse) {
+    if let statusPath, response.ok {
+        guard let card = response.workshopCard, card.path == statusPath else {
+            fail("Эта Сетка не вернула адресный статус карточки; принятие не подтверждено")
+        }
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+        do { FileHandle.standardOutput.write(try encoder.encode(card)); FileHandle.standardOutput.write(Data([0x0a])) }
+        catch { fail("Не удалось сформировать адресный статус") }
+        exit(0)
+    }
     if let status = response.status {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]

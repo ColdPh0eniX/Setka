@@ -4,12 +4,14 @@ import SetkaCore
 /// Одна страница сетки: явная раскладка N×M, позиция ячейки — чистая функция индекса.
 struct GridPageView: View {
     let nodes: [GridNode]
+    let columns: Int
+    let rows: Int
+    let animateReorder: Bool
     @ObservedObject private var state = AppState.shared
 
     var body: some View {
         GeometryReader { geo in
-            let cols = state.settings.columns
-            let rows = state.settings.rows
+            let cols = columns
             let insetX = geo.size.width * 0.08
             let field = CGSize(width: geo.size.width - insetX * 2, height: geo.size.height)
             let cell = CGSize(width: field.width / CGFloat(cols),
@@ -27,7 +29,7 @@ struct GridPageView: View {
                 }
             }
             // Сдвиг иконок при перетаскивании — пружиной.
-            .animation(.spring(duration: 0.25), value: nodes.map(\.id))
+            .animation(animateReorder ? .spring(duration: 0.25) : nil, value: nodes.map(\.id))
         }
     }
 

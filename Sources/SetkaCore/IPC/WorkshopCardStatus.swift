@@ -1,0 +1,40 @@
+import Foundation
+
+/// A receipt from the loaded shelf snapshot, not proof of rendering or launch.
+public struct IPCWorkshopCardStatus: Codable, Sendable, Equatable {
+    public let path: String
+    public let loaded: Bool
+    public let workshopEnabled: Bool
+    public let name: String?
+    public let appID: String?
+    public let stage: String?
+}
+
+public enum WorkshopCardQuery {
+    /// Pure string validation: never reads the path or resolves filesystem aliases.
+    public static func accepts(path: String) -> Bool {
+        guard path.hasPrefix("/"), path.utf8.count <= 4096,
+              path.lowercased().hasSuffix(".app"),
+              !path.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) }) else { return false }
+        let parts = path.split(separator: "/", omittingEmptySubsequences: false)
+        return parts.count > 1 && parts.dropFirst().allSatisfy { !$0.isEmpty && $0 != "." && $0 != ".." }
+    }
+
+    /// Exactly one caller-supplied key; no directory/manifest scan or enumeration.
+    public static func lookup(path: String, in items: [AppItem], workshopEnabled: Bool) -> IPCWorkshopCardStatus {
+        let item = items.first { $0.isDev && $0.path == path }
+        return IPCWorkshopCardStatus(path: path, loaded: item != nil, workshopEnabled: workshopEnabled,
+            name: item?.name, appID: item?.appID, stage: item?.stage)
+    }
+}
+
+/// Strict status-only argument grammar, shared with tests before any IPC setup.
+public enum StatusArguments {
+    public enum Invalid: Error { case arguments }
+    public static func path(in arguments: [String]) throws -> String? {
+        if arguments.isEmpty { return nil }
+        guard arguments.count == 2, arguments[0] == "--path",
+              WorkshopCardQuery.accepts(path: arguments[1]) else { throw Invalid.arguments }
+        return arguments[1]
+    }
+}

@@ -1,27 +1,98 @@
 import SwiftUI
 import SetkaCore
 
-/// Окно настроек (⌘,). Все параметры дублируются в settings.json —
-/// файл можно править руками, изменения применяются на лету.
+/// Встроенная панель настроек. Размеры сетки сохраняются по кнопке «Применить».
 struct SettingsView: View {
-    @ObservedObject private var state = AppState.shared
+    @ObservedObject var state: AppState
+    let close: () -> Void
+    let chooseBackgroundImage: () -> Void
     @State private var confirmRebuild: RebuildKind?
+    @State private var saveFailed = false
 
-    private enum RebuildKind: String, Identifiable {
+    private enum RebuildKind {
         case alphabetical, categories
-        var id: String { rawValue }
+
+        var title: String {
+            switch self {
+            case .alphabetical: "Перестроить по алфавиту?"
+            case .categories: "Перестроить по категориям?"
+            }
+        }
     }
 
     var body: some View {
+        VStack(spacing: 0) {
+            header
+            Divider()
+            settingsForm
+            Divider()
+            footer
+        }
+        .environment(\.colorScheme, .dark)
+        .background(Theme.surface)
+        // Квитанция перечитывается при появлении записи в журнале.
+        .task(id: state.journalRevision) { await state.loadReceipts() }
+    }
+
+    private var header: some View {
+        HStack {
+            Text("Настройки")
+                .font(.title3.weight(.semibold))
+                .accessibilityAddTraits(.isHeader)
+            Spacer()
+            Button(action: close) {
+                Image(systemName: "xmark")
+                    .font(.system(size: 12, weight: .semibold))
+                    .frame(width: 28, height: 28)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.borderless)
+            .accessibilityLabel("Закрыть настройки")
+            .help("Закрыть настройки")
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 8)
+    }
+
+    private var footer: some View {
+        VStack(alignment: .trailing, spacing: 6) {
+            if let message = state.persistenceError ?? (saveFailed ? "Не удалось сохранить размеры сетки." : nil) {
+                Text(message)
+                    .font(.footnote)
+                    .foregroundStyle(.orange)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            HStack {
+                Spacer()
+                Button("Сбросить") {
+                    state.resetGridSettingsPreview()
+                    saveFailed = false
+                }
+                .help("Вернуть сохранённые размеры сетки")
+                Button("Применить") {
+                    saveFailed = !state.applyGridSettingsPreview()
+                }
+                .buttonStyle(.borderedProminent)
+            }
+            .disabled(!state.hasGridSettingsChanges)
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 12)
+    }
+
+    private var settingsForm: some View {
         Form {
             Section("Сетка") {
-                Stepper("Колонок: \(state.settings.columns)",
-                        value: binding(\.columns), in: 3 ... 12)
-                Stepper("Строк: \(state.settings.rows)",
-                        value: binding(\.rows), in: 2 ... 10)
+                Stepper("Колонок: \(gridDraft.columns)",
+                        value: previewBinding(\.columns), in: 3 ... 12)
+                Stepper("Строк: \(gridDraft.rows)",
+                        value: previewBinding(\.rows), in: 2 ... 10)
                 VStack(alignment: .leading) {
-                    Text("Размер иконок: \(Int(state.settings.iconSize)) пт")
-                    Slider(value: binding(\.iconSize), in: 48 ... 192, step: 4)
+                    Text("Размер иконок: \(Int(gridDraft.iconSize)) пт")
+                        .accessibilityHidden(true)
+                    Slider(value: previewBinding(\.iconSize), in: 48 ... 192, step: 4)
+                        .accessibilityLabel("Размер иконок")
+                        .accessibilityValue("\(Int(gridDraft.iconSize)) пт")
                 }
                 Picker("Мини-иконки в папке", selection: binding(\.groupMiniGrid)) {
                     Text("2 × 2").tag(2)
@@ -46,11 +117,13 @@ struct SettingsView: View {
                             .truncationMode(.middle)
                             .foregroundStyle(.secondary)
                         Spacer()
-                        Button("Выбрать…") { pickImage() }
+                        Button("Выбрать…", action: chooseBackgroundImage)
                     }
                 }
                 Toggle("Отключить анимации", isOn: binding(\.reduceMotion))
             }
+
+            BetaUpdateSection()
 
             Section("Поведение") {
                 Toggle("Иконка в меню-баре", isOn: binding(\.showMenuBarIcon))
@@ -92,8 +165,12 @@ struct SettingsView: View {
 
             Section("Раскладка") {
                 Button("Пересканировать приложения") { state.rescan() }
-                Button("Перестроить по алфавиту") { confirmRebuild = .alphabetical }
-                Button("Перестроить по категориям") { confirmRebuild = .categories }
+                if let kind = confirmRebuild {
+                    rebuildConfirmation(kind)
+                } else {
+                    Button("Перестроить по алфавиту") { confirmRebuild = .alphabetical }
+                    Button("Перестроить по категориям") { confirmRebuild = .categories }
+                }
             }
 
             Section("Файлы") {
@@ -106,22 +183,27 @@ struct SettingsView: View {
             }
         }
         .formStyle(.grouped)
-        .frame(width: 440)
-        // Квитанция перечитывается по счётчику записей журнала, а не по таймеру:
-        // файл читается ровно тогда, когда в нём что-то появилось.
-        .task(id: state.journalRevision) { await state.loadReceipts() }
-        .alert(item: $confirmRebuild) { kind in
-            Alert(
-                title: Text("Перестроить раскладку?"),
-                message: Text("Текущий порядок страниц и группы будут потеряны."),
-                primaryButton: .destructive(Text("Перестроить")) {
+        .scrollContentBackground(.hidden)
+    }
+
+    private func rebuildConfirmation(_ kind: RebuildKind) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(kind.title)
+                .font(.headline)
+            Text("Текущий порядок страниц и группы будут потеряны.")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+            HStack {
+                Button("Отмена") { confirmRebuild = nil }
+                Button("Перестроить", role: .destructive) {
+                    confirmRebuild = nil
                     switch kind {
                     case .alphabetical: state.rebuildAlphabetical()
                     case .categories: state.rebuildByCategories()
                     }
-                },
-                secondaryButton: .cancel(Text("Отмена"))
-            )
+                }
+                .buttonStyle(.bordered)
+            }
         }
     }
 
@@ -188,7 +270,24 @@ struct SettingsView: View {
         return formatter
     }()
 
-    // MARK: - Байндинги в applySettings (с сохранением в файл)
+    private var gridDraft: GridSettingsDraft {
+        GridSettingsDraft(state.settingsForPresentation)
+    }
+
+    private func previewBinding<T>(_ keyPath: WritableKeyPath<GridSettingsDraft, T>) -> Binding<T> {
+        Binding(
+            get: { gridDraft[keyPath: keyPath] },
+            set: { newValue in
+                guard state.settingsPreview != nil else { return }
+                var draft = gridDraft
+                draft[keyPath: keyPath] = newValue
+                state.changeGridSettingsPreview(draft)
+                saveFailed = false
+            }
+        )
+    }
+
+    // MARK: - Настройки, которые сохраняются сразу
 
     private func binding<T>(_ keyPath: WritableKeyPath<AppSettings, T>) -> Binding<T> {
         Binding(
@@ -220,29 +319,15 @@ struct SettingsView: View {
                 return .gradient
             },
             set: { kind in
-                var settings = state.settings
                 switch kind {
                 case .gradient:
+                    var settings = state.settings
                     settings.background = .gradient
+                    state.applySettings(settings, persist: true)
                 case .image:
-                    settings.background = .image(path: "")
+                    chooseBackgroundImage()
                 }
-                state.applySettings(settings, persist: true)
-                if kind == .image { pickImage() }
             }
         )
-    }
-
-    private func pickImage() {
-        let panel = NSOpenPanel()
-        panel.allowedContentTypes = [.image]
-        panel.allowsMultipleSelection = false
-        panel.message = "Выберите фоновое изображение"
-        panel.prompt = "Выбрать"
-        if panel.runModal() == .OK, let url = panel.url {
-            var settings = state.settings
-            settings.background = .image(path: url.path)
-            state.applySettings(settings, persist: true)
-        }
     }
 }

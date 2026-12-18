@@ -5,16 +5,30 @@ import SetkaCore
 struct RootView: View {
     @ObservedObject private var state = AppState.shared
     @ObservedObject private var drag = DragController.shared
-    @Environment(\.openSettings) private var openSettings
     @State private var isPanningPages = false
     @State private var showInfo = false
 
     var body: some View {
         GeometryReader { viewport in
+        let previewing = state.settingsPreview != nil
+        let settings = state.settingsForPresentation
+        let isSearching = !state.searchQuery.isEmpty
+        let previewLayout = previewing && !isSearching ? state.layoutForSettingsPreview : nil
+        let pages = if previewing && isSearching {
+            state.searchPages(itemsPerPage: settings.columns * settings.rows)
+        } else {
+            previewLayout?.pages.map(\.nodes) ?? state.pages
+        }
+        let page = min(state.currentPage, max(pages.count - 1, 0))
+        let pageName = previewLayout.flatMap {
+            $0.pages.indices.contains(page) ? $0.pages[page].name : nil
+        } ?? (previewing ? nil : state.currentPageName)
+        let panelWidth = min(420, max(260, viewport.size.width * 0.34))
         ZStack {
             BackgroundView()
                 .contentShape(Rectangle())
                 .onTapGesture {
+                    if previewing { return }
                     if state.openGroupID != nil {
                         state.openGroupID = nil
                     } else {
@@ -34,13 +48,14 @@ struct RootView: View {
                     .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Theme.accent, lineWidth: 1))
                     .padding(.horizontal, 36).padding(.top, 12)
                     .accessibilityLabel("Не удалось сохранить изменение. " + error)
+                    .opacity(previewing ? 0 : 1)
                 }
                 SearchBarView()
                     .padding(.top, 48)
                     .padding(.bottom, 10)
 
                 // Имя страницы-категории; высота зарезервирована, чтобы сетка не прыгала.
-                Text(state.currentPageName ?? " ")
+                Text(pageName ?? " ")
                     .font(.display(15, .medium))
                     .tracking(1.2)
                     .foregroundStyle(Theme.textDim)
@@ -49,28 +64,40 @@ struct RootView: View {
                     .allowsHitTesting(false)
                     .animation(nil, value: state.currentPage)
 
-                if state.pages.isEmpty {
+                if pages.isEmpty {
                     Spacer()
-                    Text(state.searchQuery.isEmpty ? "Приложения не найдены" : "Ничего не найдено")
+                    Text(isSearching ? "Ничего не найдено" : "Приложения не найдены")
                         .font(.ui(16))
                         .foregroundStyle(Theme.textDim)
                         .allowsHitTesting(false)
                     Spacer()
                 } else {
-                    PagesView()
+                    PagesView(pages: pages, page: page, columns: settings.columns,
+                              rows: settings.rows, previewing: previewing)
                 }
 
                 // Полка мастерской — под сеткой, над точками, на всех страницах.
                 // Пустая не занимает ни пикселя (см. WorkshopShelfView).
                 if state.settings.showWorkshop { WorkshopShelfView() }
 
-                PageDotsView()
+                Group {
+                    if previewing, pages.count > 1 {
+                        Text("Страница \(page + 1) из \(pages.count)")
+                            .font(.ui(12)).foregroundStyle(Theme.textDim)
+                            .frame(height: 20)
+                    } else {
+                        PageDotsView()
+                    }
+                }
                     .padding(.bottom, 28)
                     .padding(.top, 12)
             }
+            .disabled(previewing)
+            .allowsHitTesting(!previewing)
             .blur(radius: state.openGroupID != nil || state.folderDropPrompt != nil
                   || state.showPageManager ? 8 : 0)
-            .accessibilityHidden(state.openGroupID != nil || state.folderDropPrompt != nil || state.showPageManager)
+            .accessibilityHidden(previewing || state.openGroupID != nil
+                                 || state.folderDropPrompt != nil || state.showPageManager)
 
             // Раскрытая группа поверх притемнённой сетки.
             if let groupID = state.openGroupID, let group = state.group(withID: groupID) {
@@ -99,6 +126,7 @@ struct RootView: View {
 
             // Шестерёнка настроек в правом верхнем углу;
             // слева — признак включённого режима 2 (одна деталь, без анимации).
+            if !previewing {
             VStack {
                 HStack {
                     if state.controlMode {
@@ -107,9 +135,9 @@ struct RootView: View {
                             .padding(.leading, 28)
                     }
                     Spacer()
-                    CornerButton(symbol: "gearshape") {
-                        OverlayController.shared.hide()
-                        openSettings()
+                    CornerButton(symbol: "gearshape", label: "Настройки") {
+                        showInfo = false
+                        OverlayController.shared.openSettings()
                     }
                     .padding(.top, 44)
                     .padding(.trailing, 28)
@@ -136,6 +164,7 @@ struct RootView: View {
                 }
                 .padding(.bottom, 28)
             }
+            }
 
             // Менеджер страниц.
             if state.showPageManager {
@@ -146,15 +175,24 @@ struct RootView: View {
                     .transition(.scale(scale: 0.94).combined(with: .opacity))
             }
         }
+        .overlay(alignment: .trailing) {
+            if previewing {
+                SettingsView(state: state, close: state.closeSettingsPreview,
+                             chooseBackgroundImage: OverlayController.shared.chooseBackgroundImage)
+                    .frame(width: panelWidth)
+                    .padding(.trailing, 20)
+                    .padding(.vertical, 24)
+            }
+        }
         .environment(\.gridIconLimit, ResponsiveIconLayout.side(
-            viewport: viewport.size, configured: CGFloat(state.settings.iconSize),
-            columns: state.settings.columns, rows: state.settings.rows,
+            viewport: viewport.size, configured: CGFloat(settings.iconSize),
+            columns: settings.columns, rows: settings.rows,
             hasShelf: state.settings.showWorkshop && !state.workshopApps.isEmpty,
             hasError: state.persistenceError != nil))
         .coordinateSpace(name: "root")
         // Жест переноса живёт на корневом слое: он не умирает, когда иконка
         // исчезает из иерархии (смыкание ряда, перелистывание страниц).
-        .simultaneousGesture(rootDragGesture)
+        .simultaneousGesture(rootDragGesture, including: previewing ? .subviews : .all)
         .ignoresSafeArea()
         .animation(.spring(duration: 0.25), value: state.openGroupID)
         .animation(.spring(duration: 0.22), value: state.folderDropPrompt)
@@ -177,6 +215,7 @@ struct RootView: View {
     private var rootDragGesture: some Gesture {
         DragGesture(minimumDistance: 6, coordinateSpace: .named("root"))
             .onChanged { value in
+                guard state.settingsPreview == nil else { return }
                 // Жест начался на полке мастерской — не наш: оттуда ничего
                 // не таскают, и страницы ею не листают. Проверка пустоты полки
                 // тут не лишняя: если рамка вдруг осталась от прошлой полки,
@@ -197,6 +236,10 @@ struct RootView: View {
                 }
             }
             .onEnded { _ in
+                guard state.settingsPreview == nil else {
+                    isPanningPages = false
+                    return
+                }
                 if isPanningPages {
                     isPanningPages = false
                     state.endPanPages()
@@ -238,21 +281,26 @@ struct RootView: View {
 
 /// Горизонтальная лента страниц со спрингом перелистывания.
 private struct PagesView: View {
-    @ObservedObject private var state = AppState.shared
+    let pages: [[GridNode]]
+    let page: Int
+    let columns: Int
+    let rows: Int
+    let previewing: Bool
     @ObservedObject private var drag = DragController.shared
     @ObservedObject private var paging = PagingState.shared
 
     var body: some View {
         GeometryReader { geo in
             HStack(spacing: 0) {
-                ForEach(Array(state.pages.enumerated()), id: \.offset) { index, nodes in
+                ForEach(Array(pages.enumerated()), id: \.offset) { index, nodes in
                     // Рендерим только текущую страницу и соседей — экономия памяти.
                     Group {
-                        if abs(index - state.currentPage) <= 1 {
-                            GridPageView(nodes: drag.displayNodes(nodes, pageIndex: index))
+                        if index == page || (!previewing && abs(index - page) == 1) {
+                            GridPageView(nodes: previewing ? nodes : drag.displayNodes(nodes, pageIndex: index),
+                                         columns: columns, rows: rows, animateReorder: !previewing)
                                 .accessibilityElement(children: .contain)
-                                .accessibilityHidden(index != state.currentPage)
-                                .environment(\.pageAccessibilityVisible, index == state.currentPage)
+                                .accessibilityHidden(index != page || previewing)
+                                .environment(\.pageAccessibilityVisible, index == page && !previewing)
                         } else {
                             Color.clear
                         }
@@ -261,20 +309,22 @@ private struct PagesView: View {
                 }
             }
             // Живой сдвиг за пальцами + позиция текущей страницы.
-            .offset(x: -CGFloat(state.currentPage) * geo.size.width + paging.dragOffset)
-            .animation(.spring(duration: 0.32, bounce: 0.12), value: state.currentPage)
+            .offset(x: -CGFloat(page) * geo.size.width + (previewing ? 0 : paging.dragOffset))
+            .animation(previewing ? nil : .spring(duration: 0.32, bounce: 0.12), value: page)
             .onAppear { registerMetrics(geo) }
             .onChange(of: geo.frame(in: .named("root"))) { registerMetrics(geo) }
-            .onChange(of: state.settings.columns) { registerMetrics(geo) }
-            .onChange(of: state.settings.rows) { registerMetrics(geo) }
+            .onChange(of: columns) { registerMetrics(geo) }
+            .onChange(of: rows) { registerMetrics(geo) }
+            .onChange(of: previewing) { registerMetrics(geo) }
         }
     }
 
     private func registerMetrics(_ geo: GeometryProxy) {
+        guard !previewing else { return }
         var metrics = GridMetrics()
         metrics.frame = geo.frame(in: .named("root"))
-        metrics.columns = state.settings.columns
-        metrics.rows = state.settings.rows
+        metrics.columns = columns
+        metrics.rows = rows
         DragController.shared.pageMetrics = metrics
         PagingState.shared.width = geo.size.width
     }
@@ -283,6 +333,7 @@ private struct PagesView: View {
 /// Круглая стеклянная кнопка в углу экрана.
 private struct CornerButton: View {
     let symbol: String
+    var label: String? = nil
     let action: () -> Void
 
     var body: some View {
@@ -295,6 +346,7 @@ private struct CornerButton: View {
                 .overlay(Circle().strokeBorder(Theme.line, lineWidth: 1))
         }
         .buttonStyle(.plain)
+        .accessibilityLabel(label ?? symbol)
     }
 }
 
@@ -330,7 +382,7 @@ private struct InfoPopover: View {
                 .font(.display(21, .semibold))
                 .foregroundStyle(Theme.text)
 
-            Text("Версия \(version)")
+            Text("Версия \(version) (\(BetaUpdates.build)) · Бета")
                 .font(.ui(11.5))
                 .foregroundStyle(Theme.textDim)
 

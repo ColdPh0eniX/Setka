@@ -30,7 +30,7 @@ final class IconCache {
     /// в плитке группы), не должна растягиваться в большую (мыло).
     nonisolated private static let buckets: [CGFloat] = [32, 64, 128, 256]
 
-    nonisolated private static func bucket(for pixelSize: CGFloat) -> CGFloat {
+    nonisolated static func bucket(for pixelSize: CGFloat) -> CGFloat {
         buckets.first { $0 >= pixelSize } ?? buckets.last!
     }
 

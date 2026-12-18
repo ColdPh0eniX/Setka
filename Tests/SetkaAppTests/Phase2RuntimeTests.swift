@@ -41,6 +41,108 @@ import SetkaCore
         }
     }
 
+    @Test("Addressed status reads loaded shelf without rescanning or persistence")
+    func addressedStatusDoesNotMutate() async throws {
+        let fixture = try Fixture()
+        let path = "/not/on/disk/Card.app"
+        let state = fixture.state(scan: { [AppItem(path: path, name: "Loaded", bundleID: nil, isDev: true, stage: "beta")] })
+        #expect(state.rescan() == nil)
+        await state.waitForPendingScan()
+        var settings = state.settings; settings.showWorkshop = false
+        #expect(state.applySettings(settings, persist: true) == nil)
+        let beforeSettings = try Data(contentsOf: fixture.root.appendingPathComponent("settings.json"))
+        let beforeLayout = try Data(contentsOf: fixture.root.appendingPathComponent("layout.json"))
+        let snapshots = fixture.snapshots.count, entries = fixture.entries.count
+        let revision = state.iconRevision
+        let loaded = state.workshopCardStatus(path: path)
+        #expect(loaded.ok && loaded.workshopCard?.loaded == true)
+        #expect(loaded.workshopCard?.workshopEnabled == false)
+        #expect(state.workshopCardStatus(path: "/unknown/Card.app").workshopCard?.loaded == false)
+        #expect(state.workshopCardStatus(path: "relative").refusal == .required)
+        #expect(fixture.snapshots.count == snapshots && fixture.entries.count == entries)
+        #expect(try Data(contentsOf: fixture.root.appendingPathComponent("settings.json")) == beforeSettings)
+        #expect(try Data(contentsOf: fixture.root.appendingPathComponent("layout.json")) == beforeLayout)
+        #expect(state.iconRevision == revision && !state.controlMode)
+    }
+
+    @Test("Grid preview reflows live and persists only one applied change")
+    func gridPreviewDoesNotPersistUntilApply() throws {
+        let fixture = try Fixture()
+        let original = Layout(pages: [Page(name: "Проверка", nodes: (1...13).map { .app(path: "/App\($0).app") })])
+        try #require(fixture.layout.save(original))
+        let state = fixture.state()
+        let initialSettings = state.settings
+        state.openSettingsPreview()
+        var draft = try #require(state.settingsPreview)
+        draft.rows = 2
+        state.changeGridSettingsPreview(draft)
+        draft.columns = 3
+        state.changeGridSettingsPreview(draft)
+        draft.iconSize = 80
+        state.changeGridSettingsPreview(draft)
+        let preview = state.layoutForSettingsPreview
+
+        #expect(preview.pages.map { $0.nodes.count } == [6, 6, 1])
+        #expect(preview.allAppPaths == original.allAppPaths)
+        #expect(state.settingsForPresentation.iconSize == 80)
+        #expect(state.layout == original && state.settings == initialSettings)
+        #expect(try fixture.layout.loadChecked() == original)
+        #expect(try fixture.settings.loadChecked() == initialSettings)
+        #expect(fixture.snapshots.isEmpty && fixture.entries.isEmpty)
+
+        #expect(state.applyGridSettingsPreview())
+        #expect(state.settingsPreview != nil && !state.hasGridSettingsChanges)
+        #expect(state.layout == preview && state.settings.columns == 3 && state.settings.rows == 2)
+        #expect(try fixture.layout.loadChecked() == preview)
+        #expect(try fixture.settings.loadChecked() == state.settings)
+        #expect(fixture.snapshots.count == 1 && fixture.entries.count == 1)
+        #expect(state.applyGridSettingsPreview())
+        #expect(fixture.entries.count == 1)
+    }
+
+    @Test("Escape discards a grid draft and a failed save keeps it available")
+    func gridPreviewCancelAndFailure() throws {
+        let fixture = try Fixture()
+        let state = fixture.state(snapshotFails: true)
+        let original = state.settings
+        state.openSettingsPreview()
+        var draft = try #require(state.settingsPreview)
+        draft.columns = 3
+        state.changeGridSettingsPreview(draft)
+
+        #expect(!state.applyGridSettingsPreview())
+        #expect(state.hasGridSettingsChanges && state.settingsForPresentation.columns == 3)
+        #expect(state.settings == original)
+        #expect(try fixture.settings.loadChecked() == original)
+        state.handleEscape()
+        #expect(state.settingsPreview == nil && state.settingsForPresentation == original)
+        #expect(fixture.entries.isEmpty)
+    }
+
+    @Test("Grid draft keeps its edits and merges unrelated settings")
+    func gridPreviewMergesCurrentSettings() throws {
+        let fixture = try Fixture()
+        let state = fixture.state()
+        state.openSettingsPreview()
+        var draft = GridSettingsDraft(state.settingsForPresentation)
+        draft.rows = 3
+        state.changeGridSettingsPreview(draft)
+
+        var incoming = state.settings
+        incoming.columns += 1
+        incoming.showWorkshop.toggle()
+        #expect(state.applySettings(incoming, persist: true) == nil)
+        #expect(state.settingsForPresentation.rows == 3)
+        #expect(state.settingsForPresentation.columns == incoming.columns)
+
+        draft = GridSettingsDraft(state.settingsForPresentation)
+        draft.columns -= 1
+        state.changeGridSettingsPreview(draft)
+        #expect(state.applyGridSettingsPreview())
+        #expect(state.settings.columns == incoming.columns - 1)
+        #expect(state.settings.rows == 3 && state.settings.showWorkshop == incoming.showWorkshop)
+    }
+
     @Test("Снимок не записан: память и настройки на диске не меняются")
     func failedSnapshotDoesNotApply() throws {
         let fixture = try Fixture()

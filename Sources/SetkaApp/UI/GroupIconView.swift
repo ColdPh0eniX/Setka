@@ -21,7 +21,7 @@ struct GroupIconView: View {
     private var isPendingCandidate: Bool { drag.pendingGroupCandidateID == node.id }
 
     private var iconSide: CGFloat {
-        min(iconLimit, CGFloat(state.settings.iconSize),
+        min(iconLimit, CGFloat(state.settingsForPresentation.iconSize),
             cellSize.width * 0.72,
             cellSize.height * 0.62)
     }

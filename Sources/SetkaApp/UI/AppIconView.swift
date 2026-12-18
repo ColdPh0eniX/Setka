@@ -10,6 +10,7 @@ struct AppIconView: View {
     @ObservedObject private var state = AppState.shared
     @ObservedObject private var drag = DragController.shared
     @State private var icon: NSImage?
+    @State private var loadedBucket: CGFloat?
     @State private var hovering = false
     @Environment(\.displayScale) private var displayScale
     @Environment(\.gridIconLimit) private var iconLimit
@@ -21,7 +22,7 @@ struct AppIconView: View {
     private var isPendingCandidate: Bool { drag.pendingGroupCandidateID == node.id }
 
     private var iconSide: CGFloat {
-        min(iconLimit, CGFloat(state.settings.iconSize),
+        min(iconLimit, CGFloat(state.settingsForPresentation.iconSize),
             cellSize.width * 0.72,
             cellSize.height * 0.62)
     }
@@ -90,11 +91,18 @@ struct AppIconView: View {
         .accessibilityHint("Запустить приложение")
         .accessibilityAction { state.launch(item) }
         .accessibilityHidden(!pageAccessibilityVisible || isBeingDragged)
-        .task(id: "\(item.path)-\(item.customIconPath ?? "")-\(Int(iconSide * displayScale))|\(state.iconRevision)") {
-            icon = await IconCache.shared.icon(for: item.path,
-                                               pixelSize: min(iconSide * displayScale, 256),
-                                               customIconFile: item.customIconPath)
+        .task(id: "\(item.path)-\(item.customIconPath ?? "")-\(Int(iconBucket))|\(state.iconRevision)") {
+            let bucket = iconBucket
+            let loaded = await IconCache.shared.icon(for: item.path, pixelSize: bucket,
+                                                     customIconFile: item.customIconPath)
+            guard !Task.isCancelled else { return }
+            icon = loaded
+            loadedBucket = bucket
         }
     }
 
+    private var iconBucket: CGFloat {
+        if state.settingsPreview != nil { return loadedBucket ?? 128 }
+        return IconCache.bucket(for: iconSide * displayScale)
+    }
 }

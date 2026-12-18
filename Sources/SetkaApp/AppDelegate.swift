@@ -38,7 +38,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         startAppWatcher()
         StatusItemController.shared.update(visible: AppState.shared.settings.showMenuBarIcon)
         // Запуск приложения = «открыть Сетку»; курсор ещё на иконке, по которой кликнули.
-        OverlayController.shared.show(fromDock: true)
+        if CommandLine.arguments.contains("--background") {
+            BetaUpdates.shared.checkIfDue()
+        } else {
+            OverlayController.shared.show(fromDock: true)
+        }
     }
 
     func applicationWillTerminate(_ notification: Notification) {
@@ -71,7 +75,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// путь к изменяющим операциям и завтра может перестать быть главным.
     @MainActor
     private static func handle(_ request: IPCRequest, actor: SetkaActor) -> IPCResponse {
+        if request.path != nil && request.command != .status { return .refused(.noAuthority) }
         let state = AppState.shared
+        if request.command == .status, let path = request.path {
+            return state.workshopCardStatus(path: path)
+        }
         let overlay = OverlayController.shared
 
         switch request.command {

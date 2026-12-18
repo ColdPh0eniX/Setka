@@ -11,9 +11,10 @@ struct BackgroundView: View {
         case .gradient:
             AnimatedGraphiteWaves(frozen: state.settings.reduceMotion
                                   || systemReduceMotion
+                                  || state.settingsPreview != nil
                                   || !state.overlayIsVisible)
         case .image(let path):
-            ImageBackground(path: path)
+            ImageBackground(path: path, revision: state.backgroundImageRevision)
         }
     }
 }
@@ -70,10 +71,12 @@ private struct AnimatedGraphiteWaves: View {
 /// Пользовательское изображение: aspect fill + лёгкое затемнение для читаемости.
 private struct ImageBackground: View {
     let path: String
+    let revision: Int
+    @State private var image: NSImage?
 
     var body: some View {
         GeometryReader { geo in
-            if let image = NSImage(contentsOfFile: path) {
+            if let image {
                 Image(nsImage: image)
                     .resizable()
                     .interpolation(.high)
@@ -85,6 +88,9 @@ private struct ImageBackground: View {
                 Theme.background
             }
         }
+        .onAppear { image = NSImage(contentsOfFile: path) }
+        .onChange(of: path) { image = NSImage(contentsOfFile: path) }
+        .onChange(of: revision) { image = NSImage(contentsOfFile: path) }
         .ignoresSafeArea()
     }
 }

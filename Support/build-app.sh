@@ -35,7 +35,7 @@ cp "$BIN/setka-cli" "$BUNDLE/Contents/MacOS/setka-cli"
 [[ -d "$BIN/Setka_SetkaApp.bundle" ]] || { echo 'SwiftPM resource bundle is missing' >&2; exit 1; }
 cp -R "$BIN/Setka_SetkaApp.bundle" "$BUNDLE/Contents/Resources/"
 cp "$ROOT/Support/Info.plist" "$BUNDLE/Contents/Info.plist"
-cp "$ROOT/GUIDE.md" "$ROOT/WORKSHOP_STANDARD.md" "$ROOT/THIRD_PARTY.md" "$ROOT/PUBLICATION.md" "$BUNDLE/Contents/Resources/"
+cp "$ROOT/GUIDE.md" "$ROOT/WORKSHOP_STANDARD.md" "$ROOT/THIRD_PARTY.md" "$BUNDLE/Contents/Resources/"
 plutil -lint "$BUNDLE/Contents/Info.plist" >/dev/null
 ICONSET="$STAGE/Setka.iconset"
 mkdir -p "$ICONSET"

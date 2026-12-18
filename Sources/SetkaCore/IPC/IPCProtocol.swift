@@ -25,6 +25,8 @@ public struct IPCRequest: Codable, Sendable {
     public let command: IPCCommand
     /// Номер страницы (1-базный) для команды page.
     public let page: Int?
+    /// Exact loaded shelf key, only for status; never a file to read.
+    public let path: String?
     /// Токен коннектора (см. ConnectorToken) — только для мозга Ланы.
     public let token: String?
     /// Зачем модель это делает — САМООТЧЁТ, а не факт (до 200 знаков).
@@ -38,9 +40,10 @@ public struct IPCRequest: Codable, Sendable {
     public let entry: String?
 
     public init(command: IPCCommand, page: Int? = nil, token: String? = nil,
-                reason: String? = nil, entry: String? = nil) {
+                reason: String? = nil, entry: String? = nil, path: String? = nil) {
         self.command = command
         self.page = page
+        self.path = path
         self.token = token
         self.reason = reason
         self.entry = entry
@@ -60,7 +63,7 @@ public struct IPCRequest: Codable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey, CaseIterable {
-        case command, page, token, reason, entry
+        case command, page, token, reason, entry, path
     }
 
     /// Ключ произвольного имени — чтобы увидеть всё, что реально прислали.
@@ -80,6 +83,8 @@ public struct IPCRequest: Codable, Sendable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         command = try c.decode(IPCCommand.self, forKey: .command)
         page = try c.decodeIfPresent(Int.self, forKey: .page)
+        path = try c.decodeIfPresent(String.self, forKey: .path)
+        if path != nil && command != .status { throw UnknownArgument() }
         token = try c.decodeIfPresent(String.self, forKey: .token)
         reason = try c.decodeIfPresent(String.self, forKey: .reason)
         entry = try c.decodeIfPresent(String.self, forKey: .entry)
@@ -120,15 +125,17 @@ public struct IPCResponse: Codable, Sendable {
     public let ok: Bool
     public let message: String?
     public let status: IPCStatus?
+    public let workshopCard: IPCWorkshopCardStatus?
     /// Закрытая причина отказа (см. IPCRefusal). Опционально — старый JSON без
     /// этого поля читается как nil.
     public let refusal: IPCRefusal?
 
     public init(ok: Bool, message: String? = nil, status: IPCStatus? = nil,
-               refusal: IPCRefusal? = nil) {
+               refusal: IPCRefusal? = nil, workshopCard: IPCWorkshopCardStatus? = nil) {
         self.ok = ok
         self.message = message
         self.status = status
+        self.workshopCard = workshopCard
         self.refusal = refusal
     }
 
