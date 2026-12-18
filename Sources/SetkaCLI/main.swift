@@ -18,7 +18,7 @@ setka — управление Сеткой из терминала.
   reload-layout     перечитать layout.json (после внешнего редактирования)
   undo [id]         откатить последнюю изменяющую операцию
                     (id — идентификатор записи журнала, если она последняя)
-  check-updates     проверить выпуски бета-канала на GitHub без установки
+  check-updates [--beta]  проверить релизы или бета-выпуски на GitHub без установки
   status            состояние (JSON)
   status --path <absolute.app>
                     загрузка и отбор карточки (selectedForShelf), имя, appID, familyID, stage и version
@@ -45,12 +45,20 @@ guard let first = arguments.first, first != "help", first != "--help", first != 
 }
 
 if first == "check-updates" {
-    guard arguments.count == 1 else { fail("Использование: setka check-updates") }
+    let beta = arguments.count == 2 && arguments.last == "--beta"
+    guard beta || arguments.count == 1 else { fail("Использование: setka check-updates [--beta]") }
     do {
-        if let latest = try BetaRelease.fetch() {
-            print("Бета · \(latest.tag) · \(latest.page.absoluteString)")
+        let latest: BetaRelease?
+        do {
+            latest = try await BetaRelease.fetchPublic(beta: beta)
+        } catch BetaRelease.FeedError.notPublic where beta {
+            latest = try BetaRelease.fetch()
+        }
+        if let latest {
+            let channel = beta ? "Бета" : "Релиз"
+            print("\(channel) · \(latest.tag) · \(latest.page.absoluteString)")
         } else {
-            print("В канале пока нет бета-сборок для этого Mac.")
+            print(beta ? "В канале пока нет бета-сборок для этого Mac." : "Релизов для этого Mac пока нет.")
         }
         exit(0)
     } catch {

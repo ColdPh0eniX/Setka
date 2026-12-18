@@ -13,18 +13,22 @@ struct BetaCheckState {
     }
 
     mutating func complete(_ result: Result<BetaRelease?, Error>, installedBuild: Int,
-                           at now: ContinuousClock.Instant) {
+                           at now: ContinuousClock.Instant, channel: UpdateChannel = .beta) {
         switch result {
         case .success(let latest):
             nextCheck = now.advanced(by: .seconds(6 * 3600))
             if let latest, latest.build > installedBuild {
                 offer = latest
-                status = "Доступна бета-сборка \(latest.build)"
+                status = channel == .beta
+                    ? "Доступна бета-сборка \(latest.build)"
+                    : "Доступен релиз \(latest.tag.dropFirst()) · сборка \(latest.build)"
             } else {
                 offer = nil
-                status = latest == nil
-                    ? "В канале пока нет бета-сборок для этого Mac."
-                    : "Новых бета-сборок нет."
+                if channel == .release {
+                    status = latest == nil ? "Релизов для этого Mac пока нет." : "Новых релизов нет."
+                } else {
+                    status = latest == nil ? "В канале пока нет бета-сборок для этого Mac." : "Новых бета-сборок нет."
+                }
             }
         case .failure(let error):
             nextCheck = now.advanced(by: .seconds(5 * 60))
@@ -37,22 +41,65 @@ struct BetaCheckState {
     }
 }
 
+enum UpdateChannel: String, Sendable {
+    case release, beta
+
+    /// A missing legacy key is not an opt-in. The old app checked betas by
+    /// default, but only wrote this preference after an explicit toggle.
+    static func restored(channel: String?, legacyAutomatic: Bool?) -> Self {
+        if let channel { return Self(rawValue: channel) ?? .release }
+        return legacyAutomatic == true ? .beta : .release
+    }
+}
+
 @MainActor
 final class BetaUpdates: ObservableObject {
-    static let shared = BetaUpdates()
+    static let shared = BetaUpdates(defaults: .standard)
 
     static let build = Int(Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "") ?? 0
     static let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev"
+    static var installedVersion: String { "\(version) · сборка \(build)" }
+
+    private let defaults: UserDefaults
+    private let fetch: @Sendable (UpdateChannel) async throws -> BetaRelease?
+    private var revision: UInt = 0
+    private static let channelKey = "updateChannel"
+    private static let automaticKey = "automaticBetaChecks"
 
     @Published private(set) var checking = false
     @Published private var state = BetaCheckState()
     var status: String { state.status }
     var offer: BetaRelease? { state.offer }
-    @Published var automatic = UserDefaults.standard.object(forKey: "automaticBetaChecks") as? Bool ?? true {
+
+    @Published var channel: UpdateChannel {
         didSet {
-            UserDefaults.standard.set(automatic, forKey: "automaticBetaChecks")
+            guard oldValue != channel else { return }
+            defaults.set(channel.rawValue, forKey: Self.channelKey)
+            revision &+= 1
+            state = BetaCheckState()
+        }
+    }
+
+    @Published var automatic: Bool {
+        didSet {
+            defaults.set(automatic, forKey: Self.automaticKey)
             if automatic { checkIfDue() }
         }
+    }
+
+    init(defaults: UserDefaults, fetch: @escaping @Sendable (UpdateChannel) async throws -> BetaRelease? = { channel in
+        do {
+            return try await BetaRelease.fetchPublic(beta: channel == .beta)
+        } catch BetaRelease.FeedError.notPublic where channel == .beta {
+            // Only an explicit beta opt-in can fall back to the private GitHub CLI.
+            return try await Task.detached(priority: .utility) { try BetaRelease.fetch() }.value
+        }
+    }) {
+        self.defaults = defaults
+        self.fetch = fetch
+        let saved = defaults.object(forKey: Self.automaticKey) as? Bool
+        channel = .restored(channel: defaults.string(forKey: Self.channelKey), legacyAutomatic: saved)
+        automatic = saved ?? true
     }
 
     func checkIfDue() {
@@ -60,42 +107,58 @@ final class BetaUpdates: ObservableObject {
         check()
     }
 
-    func check() {
-        guard !checking else { return }
+    @discardableResult
+    func check() -> Task<Void, Never>? {
+        guard !checking else { return nil }
+        let requested = channel, requestRevision = revision
         checking = true
-        Task {
-            let result = await Task.detached(priority: .utility) {
-                try BetaRelease.fetch()
-            }.result
-            state.complete(result, installedBuild: Self.build, at: .now)
-            checking = false
+        return Task(priority: .utility) {
+            defer { checking = false }
+            let result: Result<BetaRelease?, Error>
+            do { result = .success(try await fetch(requested)) }
+            catch { result = .failure(error) }
+            guard requestRevision == revision, requested == channel else { return }
+            state.complete(result, installedBuild: Self.build, at: .now, channel: requested)
         }
     }
 }
 
-struct BetaUpdateSection: View {
+struct UpdateChannelSection: View {
     @ObservedObject private var updates = BetaUpdates.shared
 
     var body: some View {
-        Section("Обновления") {
-            LabeledContent("Канал", value: "Бета · \(BetaUpdates.version) (\(BetaUpdates.build))")
-            Toggle("Проверять при открытии", isOn: $updates.automatic)
-                .help("При открытии Сетка проверяет выпуски на GitHub, если прошло шесть часов с успешной проверки или пять минут после ошибки.")
-            VStack(alignment: .leading, spacing: 6) {
-                Text(updates.checking ? "Проверяю выпуски…" : updates.status)
-                    .font(.callout)
-                    .fixedSize(horizontal: false, vertical: true)
-                if let release = updates.offer {
-                    if !release.notes.isEmpty {
-                        Text(verbatim: release.notes)
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(5)
-                    }
-                    Link("Открыть выпуск на GitHub", destination: release.page)
+        Section("Канал обновлений") {
+            VStack(alignment: .leading, spacing: 8) {
+                Picker("Канал обновлений", selection: $updates.channel) {
+                    Text("Релиз").tag(UpdateChannel.release)
+                    Text("Бета").tag(UpdateChannel.beta)
                 }
-                Button("Проверить обновления") { updates.check() }
+                .labelsHidden()
+                .pickerStyle(.segmented)
+                .help("Выбор канала не меняет установленную сборку.")
+                Text("Установлена Сетка \(BetaUpdates.installedVersion)")
+                    .font(.callout)
+            }
+            HStack {
+                Toggle("Проверять при открытии", isOn: $updates.automatic)
+                    .help("Проверять на GitHub при открытии Сетки, до одного раза за шесть часов. После ошибки возможен повтор через пять минут.")
+                Spacer()
+                Button("Проверить") { updates.check() }
+                    .accessibilityLabel("Проверить обновления")
                     .disabled(updates.checking)
+            }
+            Text(updates.checking ? "Проверяю выпуски…" : updates.status)
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            if let release = updates.offer {
+                if !release.notes.isEmpty {
+                    Text(verbatim: release.notes)
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(5)
+                }
+                Link("Открыть выпуск на GitHub", destination: release.page)
             }
         }
     }

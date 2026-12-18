@@ -23,23 +23,45 @@ public struct BetaRelease: Equatable, Sendable {
         guard data.count <= 512 * 1024 else { throw FeedError.invalid }
         let entries = try JSONDecoder().decode([Entry].self, from: data)
         let candidates: [BetaRelease] = entries.compactMap { entry in
-            guard entry.prerelease, !entry.draft, entry.tag.utf8.count <= 64,
-                  let match = entry.tag.wholeMatch(of: /v([0-9]+\.[0-9]+\.[0-9]+)-beta\.([1-9][0-9]*)/),
-                  let build = Int(match.2),
-                  entry.files.contains("Setka-\(entry.tag.dropFirst())-arm64.zip") else { return nil }
-            let notes = entry.notes.prefix(350).trimmingCharacters(in: .whitespacesAndNewlines)
-            return BetaRelease(tag: entry.tag, build: build, notes: notes)
+            guard entry.prerelease, !entry.draft else { return nil }
+            return candidate(tag: entry.tag, files: entry.files, notes: entry.notes, beta: true)
         }
         return candidates.max { $0.build < $1.build }
     }
 
+    static func candidate(tag: String, files: [String], notes: String, beta: Bool) -> BetaRelease? {
+        guard tag.utf8.count <= 64 else { return nil }
+        let build: Int
+        if beta {
+            guard let match = tag.wholeMatch(of: /v([0-9]+\.[0-9]+\.[0-9]+)-beta\.([1-9][0-9]*)/),
+                  let number = Int(match.2),
+                  files.contains("Setka-\(tag.dropFirst())-arm64.zip") else { return nil }
+            build = number
+        } else {
+            guard tag.wholeMatch(of: /v(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)/) != nil else { return nil }
+            let numbers = files.compactMap { name -> Int? in
+                guard name.utf8.count <= 128,
+                      let match = name.wholeMatch(of: /Setka-([0-9]+\.[0-9]+\.[0-9]+)-([1-9][0-9]*)-arm64\.zip/),
+                      match.1 == tag.dropFirst() else { return nil }
+                return Int(match.2)
+            }
+            // A stable tag must identify exactly one ready build for this architecture.
+            guard numbers.count == 1, let number = numbers.first else { return nil }
+            build = number
+        }
+        return BetaRelease(tag: tag, build: build,
+                           notes: notes.prefix(350).trimmingCharacters(in: .whitespacesAndNewlines))
+    }
+
     public enum FeedError: LocalizedError {
-        case noClient, unavailable, invalid
+        case noClient, unavailable, invalid, notPublic, privateUnavailable
 
         public var errorDescription: String? {
             switch self {
             case .noClient: "Для закрытого канала нужен GitHub CLI."
-            case .unavailable: "Не удалось проверить выпуски. Проверь интернет и доступ GitHub CLI к закрытому репозиторию."
+            case .unavailable: "Не удалось проверить выпуски на GitHub. Повтори попытку позже."
+            case .notPublic: "Публичный канал обновлений пока недоступен."
+            case .privateUnavailable: "Не удалось проверить закрытые выпуски. Проверь интернет и доступ GitHub CLI к репозиторию."
             case .invalid: "GitHub вернул неожиданные сведения о выпусках."
             }
         }
@@ -86,7 +108,7 @@ public struct BetaRelease: Equatable, Sendable {
             }
         }
         process.waitUntilExit()
-        guard process.terminationStatus == 0 else { throw FeedError.unavailable }
+        guard process.terminationStatus == 0 else { throw FeedError.privateUnavailable }
         do { return try latest(in: data) }
         catch { throw FeedError.invalid }
     }

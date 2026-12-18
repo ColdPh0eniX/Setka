@@ -2,7 +2,7 @@ name: Сетка для macOS
 on:
   push:
     branches: [main]
-    tags: ['v*-beta.*']
+    tags: ['v*']
   workflow_dispatch:
 
 permissions:
@@ -21,10 +21,24 @@ jobs:
           # Leave temporary HOME and any read-only volumes to the disposable VM.
           SETKA_TEST_KEEP_WORKSPACE: ${{ runner.environment == 'github-hosted' && '1' || '0' }}
       - run: Support/build-app.sh
+      - name: Сверить тег и локальный пакет
+        if: github.ref_type == 'tag'
+        run: |
+          set -euo pipefail
+          app="dist/Setka.app"
+          version="$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")"
+          build="$(plutil -extract CFBundleVersion raw "$app/Contents/Info.plist")"
+          [[ "$GITHUB_REF_NAME" == "v$version" || "$GITHUB_REF_NAME" == "v$version-beta.$build" ]]
+          test "$(plutil -extract CFBundleIdentifier raw "$app/Contents/Info.plist")" = ru.setka.app
+          codesign --verify --deep --strict "$app"
+          codesign --verify --strict "$app/Contents/MacOS/setka-cli"
+          for file in Setka setka-cli; do
+            lipo "$app/Contents/MacOS/$file" -verify_arch arm64
+          done
 
   beta:
     needs: verify
-    if: github.event_name == 'push' && github.ref_type == 'tag' && github.event.repository.private && github.repository == 'ColdPh0eniX/Setka'
+    if: github.event_name == 'push' && github.ref_type == 'tag' && contains(github.ref_name, '-beta.') && github.event.repository.private && github.repository == 'ColdPh0eniX/Setka'
     permissions:
       contents: write
     runs-on: macos-26

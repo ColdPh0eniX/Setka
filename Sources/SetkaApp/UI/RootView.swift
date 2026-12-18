@@ -158,7 +158,7 @@ private struct GridOverlay: View {
                                     .allowsHitTesting(false)
                             }
                         }
-                        .accessibilityValue(updates.offer == nil ? "" : "Доступно бета-обновление")
+                        .accessibilityValue(updates.offer == nil ? "" : "Доступно обновление")
                         .padding(.top, 44)
                         .padding(.trailing, 28)
                     }
@@ -429,9 +429,6 @@ private struct ControlModeMark: View {
 /// О программе: автор, назначение, ссылка на сайт.
 private struct InfoPopover: View {
     @Environment(\.setkaPalette) private var theme
-    private var version: String {
-        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev"
-    }
 
     var body: some View {
         VStack(spacing: 10) {
@@ -439,7 +436,7 @@ private struct InfoPopover: View {
                 .font(.display(21, .semibold))
                 .foregroundStyle(theme.text)
 
-            Text("Версия \(version) (\(BetaUpdates.build)) · Бета")
+            Text("Версия \(BetaUpdates.installedVersion)")
                 .font(.ui(11.5))
                 .foregroundStyle(theme.textDim)
 

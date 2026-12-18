@@ -114,6 +114,8 @@ struct SettingsView: View {
 
     private var settingsForm: some View {
         Form {
+            UpdateChannelSection()
+
             Section("Оформление") {
                 HStack(spacing: 10) {
                     themeButton(.graphite, label: "Графит")
@@ -148,8 +150,6 @@ struct SettingsView: View {
                     sizeControl("Значки полки", value: previewBinding(\.workshopIconSize), limits: 32 ... 96)
                 }
             }
-
-            BetaUpdateSection()
         }
         .formStyle(.grouped)
         .scrollContentBackground(.hidden)
