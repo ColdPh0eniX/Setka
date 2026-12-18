@@ -7,6 +7,7 @@ struct RootView: View {
     @ObservedObject private var drag = DragController.shared
     @State private var isPanningPages = false
     @State private var showInfo = false
+    @ObservedObject private var updates = BetaUpdates.shared
 
     var body: some View {
         GeometryReader { viewport in
@@ -139,6 +140,13 @@ struct RootView: View {
                         showInfo = false
                         OverlayController.shared.openSettings()
                     }
+                    .overlay(alignment: .topTrailing) {
+                        if updates.offer != nil {
+                            Circle().fill(Theme.accent).frame(width: 8, height: 8)
+                                .allowsHitTesting(false)
+                        }
+                    }
+                    .accessibilityValue(updates.offer == nil ? "" : "Доступно бета-обновление")
                     .padding(.top, 44)
                     .padding(.trailing, 28)
                 }

@@ -39,6 +39,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         StatusItemController.shared.update(visible: AppState.shared.settings.showMenuBarIcon)
         // Запуск приложения = «открыть Сетку»; курсор ещё на иконке, по которой кликнули.
         if CommandLine.arguments.contains("--background") {
+            AppState.shared.willShow()
             BetaUpdates.shared.checkIfDue()
         } else {
             OverlayController.shared.show(fromDock: true)
