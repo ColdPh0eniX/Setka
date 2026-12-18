@@ -97,6 +97,8 @@ private struct GridOverlay: View {
                              choose: { state.goToPage($0) })
                     .padding(.top, 8)
                     .padding(.bottom, hasShelf ? 10 : 28)
+                    // Leave the enlarged artwork clear of the dots without moving the grid.
+                    .offset(y: hasShelf && theme == .orchestra ? -ShelfLensGeometry.headroom / 2 : 0)
 
                 if hasShelf {
                     WorkshopShelfView(iconLimit: ResponsiveIconLayout.shelfLimit(viewport: viewport.size))

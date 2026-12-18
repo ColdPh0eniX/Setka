@@ -24,14 +24,20 @@ private struct AnimatedGraphiteWaves: View {
     @Environment(\.setkaPalette) private var theme
     let frozen: Bool
 
+    @State private var instant = Date.timeIntervalSinceReferenceDate
+
     var body: some View {
-        if frozen {
-            mesh(at: 0)
-        } else {
-            TimelineView(.animation(minimumInterval: 1.0 / 10.0)) { context in
-                mesh(at: context.date.timeIntervalSinceReferenceDate)
+        // A minute-long wave only needs a few samples per second. No display-link
+        // subscription or wakeups while the overlay is hidden or motion is reduced.
+        mesh(at: frozen ? 0 : instant)
+            .task(id: frozen) {
+                guard !frozen else { return }
+                while !Task.isCancelled {
+                    instant = Date.timeIntervalSinceReferenceDate
+                    do { try await Task.sleep(for: .milliseconds(250), tolerance: .milliseconds(30)) }
+                    catch { return }
+                }
             }
-        }
     }
 
     private func mesh(at t: TimeInterval) -> some View {

@@ -13,13 +13,15 @@ public enum WorkshopStage: String, CaseIterable, Codable, Sendable {
     }
     public var title: String {
         switch self {
-        case .dev: "Разработка"
-        case .alpha: "Альфа"
+        case .dev, .alpha: "Альфа"
         case .beta: "Бета"
         case .rc: "RC"
         case .release: "Релиз"
         }
     }
+
+    /// Keep the legacy raw value for validation and IPC. Only the shelf groups it with alpha.
+    fileprivate var shelfSlot: Self { self == .dev ? .alpha : self }
 }
 
 /// Selection affects the shelf only. It never removes cards from the scan or from IPC.
@@ -49,13 +51,14 @@ public enum WorkshopPresentation {
         case .release: 0
         case .beta: 1
         case .alpha: 2
-        case .rc: 3
-        case .dev: 4
+        case .dev: 3
+        case .rc: 4
         case nil: 5
         }
     }
 
-    /// One card per declared stage. Keep older unstaged cards within the same cap.
+    /// One card per shelf slot, preferring explicit alpha over legacy dev.
+    /// Keep older unstaged cards within the same cap.
     /// Rank first, then restore the caller's order. No deletion from the loaded snapshot.
     public static func visible(_ items: [AppItem]) -> [AppItem] {
         var seenPaths = Set<String>()
@@ -66,11 +69,11 @@ public enum WorkshopPresentation {
                 let l = priority(lhs.stage), r = priority(rhs.stage)
                 return l == r ? orderedBefore(lhs, rhs) : l < r
             }
-            var stages = Set<WorkshopStage>()
+            var slots = Set<WorkshopStage>()
             var count = 0
             for item in ranked {
                 let stage = item.stage.flatMap(WorkshopStage.init(manifestValue:))
-                if count < familyLimit && (stage.map { stages.insert($0).inserted } ?? true) {
+                if count < familyLimit && (stage.map { slots.insert($0.shelfSlot).inserted } ?? true) {
                     count += 1
                 } else {
                     hidden.insert(item.path)

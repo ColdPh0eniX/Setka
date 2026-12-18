@@ -15,15 +15,18 @@ struct WorkshopShelfView: View {
                              previewingGridSettings: state.settingsPreview != nil,
                              loadsRuntimeFacts: state.overlayIsVisible,
                              reduceMotion: settings.reduceMotion,
+                             interactive: state.overlayIsVisible && !state.showPageManager
+                                 && state.openGroupID == nil && state.folderDropPrompt == nil,
                              frameChanged: { DragController.shared.shelfFrame = $0 })
     }
 }
 
 /// Short shelves wrap their cells. Long shelves keep identical cells and scroll.
-struct WorkshopShelfMetrics {
+struct WorkshopShelfMetrics: Equatable {
     let side: CGFloat
     var cellWidth: CGFloat { max(80, side + 16) }
     var spacing: CGFloat { 8 }
+    var zoomGrowth: CGFloat { min(24, side * 0.48) }
     var badgeHeight: CGFloat { side <= 32 ? 14 : 16 }
     var badgeExtension: CGFloat { 10 }
     var verticalInset: CGFloat { 10 }
@@ -46,6 +49,9 @@ struct WorkshopShelfContent: View {
     var loadsRuntimeFacts = true
     var snapshotContentOnly = false
     var reduceMotion = false
+    var interactive = true
+    @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
+    @State private var lens = ShelfLens()
     var frameChanged: (CGRect) -> Void = { _ in }
     @Environment(\.setkaPalette) private var theme
 
@@ -53,43 +59,98 @@ struct WorkshopShelfContent: View {
         if !items.isEmpty {
             let visible = WorkshopPresentation.visible(items)
             let metrics = WorkshopShelfMetrics(side: iconSize)
+            let geometry = ShelfLensGeometry(metrics: metrics, count: visible.count)
+            let orchestra = theme == .orchestra
+            let headroom = orchestra ? ShelfLensGeometry.headroom : 0
+            let enabled = orchestra && interactive && !previewingGridSettings
+                && !reduceMotion && !systemReduceMotion
             let shape = RoundedRectangle(cornerRadius: 18, style: .continuous)
             Group {
                 if snapshotContentOnly {
-                    HStack(spacing: metrics.spacing) { cells(visible, metrics: metrics) }
+                    HStack(spacing: metrics.spacing) { cells(visible, geometry, enabled) }
+                        .padding(.horizontal, ShelfLensGeometry.inset)
                 } else {
                     ScrollView(.horizontal) {
-                        LazyHStack(spacing: metrics.spacing) { cells(visible, metrics: metrics) }
+                        LazyHStack(spacing: metrics.spacing) { cells(visible, geometry, enabled) }
                             .padding(.vertical, metrics.verticalInset)
+                            .padding(.horizontal, ShelfLensGeometry.inset)
                     }
                     .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
-                    .workshopWheelScrolling()
+                    .workshopWheelScrolling { x in lens.scrolled(to: x, in: geometry) }
                 }
             }
-            .frame(maxWidth: metrics.rowWidth(count: visible.count))
-            .frame(height: metrics.height)
-            .padding(.horizontal, 14)
-            .background(shape.fill(theme.panel))
-            .overlay(shape.strokeBorder(theme.border, lineWidth: 1).allowsHitTesting(false))
+            .frame(maxWidth: metrics.rowWidth(count: visible.count) + 2 * ShelfLensGeometry.inset)
+            .frame(height: metrics.height + headroom)
+            .background {
+                shape.fill(theme.panel)
+                    .overlay {
+                        if orchestra {
+                            shape.fill(LinearGradient(colors: [theme.accent.opacity(0.055), .clear],
+                                                      startPoint: .top, endPoint: .bottom))
+                        }
+                    }
+                    .overlay(shape.strokeBorder(theme.border, lineWidth: 1))
+                    .padding(.top, headroom)
+                    .allowsHitTesting(false)
+            }
+            .onContinuousHover { phase in
+                if enabled { lens.hover(phase, in: geometry) }
+            }
+            .onChange(of: enabled) { lens.end() }
+            .onChange(of: geometry) { lens.end() }
             .accessibilityElement(children: .contain)
             .accessibilityLabel("Полка приложений")
             // Only the visible strip consumes wheel events. The margins still turn pages.
             .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .named("root")) }) {
                 frameChanged($0)
             }
-            .onDisappear { frameChanged(.zero) }
+            .onDisappear { lens.end(); frameChanged(.zero) }
+            .padding(.top, -headroom)
             // Keep the corner controls clear on long, scrolling shelves.
             .padding(.horizontal, 76)
             .frame(maxWidth: .infinity)
         }
     }
 
-    private func cells(_ items: [AppItem], metrics: WorkshopShelfMetrics) -> some View {
-        ForEach(items) { item in
-            WorkshopItemView(item: item, metrics: metrics, loadsRuntimeFacts: loadsRuntimeFacts,
+    private func cells(_ items: [AppItem], _ geometry: ShelfLensGeometry, _ enabled: Bool) -> some View {
+        ForEach(items.enumerated(), id: \.element.id) { index, item in
+            WorkshopItemView(item: item, metrics: geometry.metrics, loadsRuntimeFacts: loadsRuntimeFacts,
                              refreshKey: refreshKey, previewingGridSettings: previewingGridSettings,
-                             reduceMotion: reduceMotion, launch: { launch(item) })
+                             reduceMotion: reduceMotion || systemReduceMotion,
+                             focus: enabled ? lens.cell(index) : nil, launch: { launch(item) })
         }
+    }
+}
+
+/// Keep the hit rectangle fixed. The stage text stays sharp and the process dot
+/// follows the enlarged corner without growing or covering the badge.
+private struct ShelfArtworkMotion: ViewModifier {
+    let metrics: WorkshopShelfMetrics
+    let focus: ShelfLens.Cell?
+    let stage: WorkshopStage?
+    let version: String?
+    let runningPath: String?
+
+    func body(content: Content) -> some View {
+        let effect = focus?.effect ?? .rest
+        let extra = (effect.scale - 1) * metrics.side
+        content
+            .scaleEffect(effect.scale, anchor: .bottom)
+            .overlay(alignment: .topTrailing) {
+                if let runningPath {
+                    WorkshopRunningIndicator(resolvedPath: runningPath)
+                        .offset(x: extra / 2, y: -extra)
+                }
+            }
+            .frame(width: metrics.cellWidth)
+            .overlay(alignment: .bottom) {
+                if stage != nil || version != nil {
+                    WorkshopStageBadge(stage: stage, version: version, height: metrics.badgeHeight)
+                        .offset(y: metrics.badgeExtension)
+                }
+            }
+            .offset(x: effect.shift, y: -effect.lift)
+            .padding(.bottom, metrics.badgeExtension)
     }
 }
 
@@ -100,6 +161,7 @@ private struct WorkshopItemView: View {
     let refreshKey: String
     let previewingGridSettings: Bool
     let reduceMotion: Bool
+    let focus: ShelfLens.Cell?
     let launch: () -> Void
     @State private var icon: NSImage?
     @State private var loadedBucket: CGFloat?
@@ -117,29 +179,26 @@ private struct WorkshopItemView: View {
     }
     private var iconBucket: CGFloat {
         if previewingGridSettings { return loadedBucket ?? 128 }
-        return IconCache.bucket(for: side * displayScale)
+        // Choose one raster size for the whole gesture, never one per mouse event.
+        let peak = theme == .orchestra && !reduceMotion ? side + metrics.zoomGrowth : side
+        return IconCache.bucket(for: peak * displayScale)
     }
 
     var body: some View {
         Button(action: launch) {
             VStack(spacing: metrics.nameSpacing) {
                 artwork
-                    .frame(width: metrics.cellWidth)
-                    .overlay(alignment: .bottom) {
-                        if stage != nil || item.version != nil {
-                            WorkshopStageBadge(stage: stage, version: item.version, height: metrics.badgeHeight)
-                                .offset(y: metrics.badgeExtension)
-                        }
-                    }
-                    .padding(.bottom, metrics.badgeExtension)
+                    .modifier(ShelfArtworkMotion(metrics: metrics, focus: focus, stage: stage,
+                                                 version: item.version, runningPath: resolvedPath))
                 Text(item.name).font(.ui(12, .medium)).foregroundStyle(theme.text)
                     .lineLimit(1).truncationMode(.tail)
                     .frame(width: metrics.cellWidth, height: metrics.nameHeight)
             }
+            .padding(.top, theme == .orchestra ? ShelfLensGeometry.headroom : 0)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .onHover { hovering = $0 }
+        .onHover { hovering = focus == nil && $0 }
         .help(details.joined(separator: " · "))
         .accessibilityLabel(details.joined(separator: ", "))
         .contextMenu {
@@ -184,11 +243,9 @@ private struct WorkshopItemView: View {
         }
         .frame(width: side, height: side)
         .background(RoundedRectangle(cornerRadius: side * 0.26, style: .continuous)
-            .fill(Color.white.opacity(hovering ? 0.06 : 0)).padding(-4))
-        .overlay(alignment: .topTrailing) {
-            if let resolvedPath { WorkshopRunningIndicator(resolvedPath: resolvedPath) }
-        }
-        .scaleEffect(hovering && !reduceMotion ? 1.05 : 1)
+            .fill((theme == .orchestra ? theme.accent : .white).opacity(hovering && focus == nil ? 0.075 : 0))
+            .padding(-3))
+        .scaleEffect(hovering && !reduceMotion && theme == .graphite ? 1.05 : 1)
         .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: hovering)
     }
 }
@@ -201,11 +258,11 @@ struct WorkshopStageBadge: View {
 
     private var tint: Color {
         switch stage {
-        case .alpha: Color(red: 0xF0 / 255, green: 0xB6 / 255, blue: 0xA1 / 255)
-        case .beta: Color(red: 0xD5 / 255, green: 0xB3 / 255, blue: 0xFF / 255)
-        case .release: Color(red: 0xE2 / 255, green: 0xC4 / 255, blue: 0x8F / 255)
-        case .rc: theme.champagne
-        case .dev, nil: theme.text
+        case .alpha, .dev: Color(red: 0xF0 / 255, green: 0xB6 / 255, blue: 0xA1 / 255)
+        case .beta: theme == .orchestra ? theme.accent : Color(red: 0xD5 / 255, green: 0xB3 / 255, blue: 0xFF / 255)
+        case .release: theme.champagne
+        case .rc: theme.accentLight
+        case nil: theme.text
         }
     }
 
@@ -221,8 +278,12 @@ struct WorkshopStageBadge: View {
         .foregroundStyle(tint)
         .padding(.horizontal, 6)
         .frame(height: height)
-        .background(Capsule().fill(Color(red: 0x15 / 255, green: 0x14 / 255, blue: 0x1B / 255)))
-        .overlay(Capsule().strokeBorder(tint.opacity(0.35), lineWidth: 0.5))
+        .background {
+            let pill = Capsule(style: .circular)
+            pill.fill(Color(red: 0x15 / 255, green: 0x14 / 255, blue: 0x1B / 255))
+                .overlay(pill.fill(tint.opacity(theme == .orchestra ? 0.16 : 0)))
+                .overlay(pill.strokeBorder(tint.opacity(theme == .orchestra ? 0.45 : 0.35), lineWidth: 0.5))
+        }
         .allowsHitTesting(false)
     }
 }

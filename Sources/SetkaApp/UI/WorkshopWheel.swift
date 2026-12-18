@@ -15,7 +15,7 @@ enum WorkshopWheel {
 
 @MainActor
 final class ShelfWheelOffset {
-    private var current: CGFloat = 0
+    private(set) var current: CGFloat = 0
     private var limit: CGFloat = 0
 
     func update(_ geometry: ScrollGeometry) {
@@ -35,6 +35,7 @@ final class ShelfWheelOffset {
 }
 
 private struct WorkshopWheelScrolling: ViewModifier {
+    let onOffset: (CGFloat) -> Void
     @State private var position = ScrollPosition()
     @State private var offset = ShelfWheelOffset()
 
@@ -43,6 +44,7 @@ private struct WorkshopWheelScrolling: ViewModifier {
             .scrollPosition($position)
             .onScrollGeometryChange(for: ScrollGeometry.self, of: { $0 }) { _, geometry in
                 offset.update(geometry)
+                onOffset(offset.current)
             }
             .onReceive(WorkshopWheel.movement) { distance in
                 if let x = offset.advance(by: distance) { position.scrollTo(x: x) }
@@ -51,5 +53,7 @@ private struct WorkshopWheelScrolling: ViewModifier {
 }
 
 extension View {
-    func workshopWheelScrolling() -> some View { modifier(WorkshopWheelScrolling()) }
+    func workshopWheelScrolling(onOffset: @escaping (CGFloat) -> Void) -> some View {
+        modifier(WorkshopWheelScrolling(onOffset: onOffset))
+    }
 }

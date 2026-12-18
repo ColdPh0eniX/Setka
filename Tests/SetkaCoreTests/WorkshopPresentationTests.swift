@@ -26,6 +26,36 @@ struct WorkshopPresentationTests {
         #expect(WorkshopStage(manifestValue: "typo") == nil)
     }
 
+    @Test(arguments: ["dev", "development", "pre-alpha"])
+    func legacyAlphaKeepsDevInStatus(_ raw: String) throws {
+        let stage = try #require(WorkshopStage(manifestValue: raw))
+        #expect(stage.rawValue == "dev")
+        #expect(stage.title == "Альфа")
+        let legacy = AppItem(path: "/a.app", name: "A", bundleID: nil, isDev: true,
+                             appID: "demo.old", stage: stage.rawValue, familyID: "demo")
+        let alpha = AppItem(path: "/z.app", name: "Z", bundleID: nil, isDev: true,
+                            appID: "demo.new", stage: "alpha", familyID: "demo")
+        let alone = WorkshopCardQuery.lookup(path: legacy.path, in: [legacy], workshopEnabled: true)
+        #expect(alone.stage == "dev" && alone.selectedForShelf == true)
+        for pair in [[legacy, alpha], [alpha, legacy]] {
+            #expect(WorkshopPresentation.visible(pair) == [alpha])
+            let hidden = WorkshopCardQuery.lookup(path: legacy.path, in: pair, workshopEnabled: true)
+            #expect(hidden.loaded && hidden.stage == "dev" && hidden.selectedForShelf == false)
+        }
+    }
+
+    @Test func versionDoesNotAssignAStage() {
+        let plain = AppItem(path: "/plain.app", name: "Demo", bundleID: nil, isDev: true,
+                            appID: "demo", version: "1.0-alpha")
+        let early = AppItem(path: "/early.app", name: "Demo", bundleID: nil, isDev: true,
+                            appID: "demo", stage: "dev")
+        let cards = [plain, early]
+        #expect(WorkshopPresentation.visible(cards) == cards)
+        let receipt = WorkshopCardQuery.lookup(path: plain.path, in: cards, workshopEnabled: true)
+        #expect(receipt.loaded && receipt.selectedForShelf == true && receipt.stage == nil)
+        #expect(receipt.version == "1.0-alpha")
+    }
+
     @Test func missingFamilyFallsBackToBundleThenPath() {
         let items = (0..<5).map {
             AppItem(path: "/legacy/\($0).app", name: "Legacy", bundleID: "same.bundle")

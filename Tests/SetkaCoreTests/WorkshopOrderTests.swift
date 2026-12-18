@@ -13,3 +13,19 @@ func stableWorkshopOrder() {
         #expect(WorkshopPresentation.visible(ordered).map(\.path) == ["z", "a", "c"])
     }
 }
+
+@Test("Legacy alpha occupies the same place before RC across rescans")
+func stableLegacyAlphaOrder() {
+    let items = ["rc", "pre-alpha", "development", "dev", "beta", "release", "alpha"].enumerated().map {
+        AppItem(path: "/\($0.offset).app", name: "Demo", bundleID: nil, isDev: true,
+                appID: "demo", stage: $0.element)
+    }
+    for input in [items, Array(items.reversed())] {
+        let ordered = input.sorted(by: WorkshopPresentation.orderedBefore)
+        #expect(WorkshopPresentation.visible(ordered).compactMap(\.stage) == ["release", "beta", "alpha"])
+        let legacy = ordered.filter { $0.stage != "alpha" }
+        #expect(WorkshopPresentation.visible(legacy).compactMap(\.stage) == ["release", "beta", "pre-alpha"])
+        let early = legacy.filter { $0.stage != "release" && $0.stage != "beta" }
+        #expect(WorkshopPresentation.visible(early).compactMap(\.stage) == ["pre-alpha", "rc"])
+    }
+}
