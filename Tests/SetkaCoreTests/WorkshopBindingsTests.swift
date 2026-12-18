@@ -48,6 +48,27 @@ struct WorkshopBindingsTests {
         try test(f)
     }
 
+    @Test("A display family cannot grant or replace a binding")
+    func familyIsNotABinding() throws {
+        try isolated { f in
+            var card = f.card
+            card.familyID = "org.demo"
+            #expect(f.accepted(card)?.familyID == "org.demo")
+            for bad in ["", "one/two", "a b", "a\nb", String(repeating: "a", count: 65)] {
+                card.familyID = bad
+                #expect(f.accepted(card) == nil)
+            }
+            card.familyID = f.id
+            card.appID = "org.example.Other"
+            #expect(f.accepted(card) == nil)
+            card.appID = nil
+            #expect(f.accepted(card) == nil)
+            card.appID = f.id
+            try f.writePolicy([])
+            #expect(f.accepted(card) == nil)
+        }
+    }
+
     @Test("An exact binding accepts only its bundle and normalizes stage, without a custom icon")
     func exactIdentity() throws {
         try isolated { f in

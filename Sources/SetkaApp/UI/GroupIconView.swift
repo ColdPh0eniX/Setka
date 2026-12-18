@@ -3,6 +3,7 @@ import SetkaCore
 
 /// Иконка группы: графитовая плитка с мини-иконками (2×2 или 3×3 — настройка).
 struct GroupIconView: View {
+    @Environment(\.setkaPalette) private var theme
     let group: GroupNode
     let cellSize: CGSize
     let selected: Bool
@@ -31,10 +32,10 @@ struct GroupIconView: View {
     var body: some View {
         VStack(spacing: 8) {
             RoundedRectangle(cornerRadius: iconSide * 0.22, style: .continuous)
-                .fill(Theme.raised.opacity(0.72))
+                .fill(theme.raised.opacity(0.72))
                 .overlay(
                     RoundedRectangle(cornerRadius: iconSide * 0.22, style: .continuous)
-                        .strokeBorder(Theme.line, lineWidth: 1)
+                        .strokeBorder(theme.line, lineWidth: 1)
                 )
                 .overlay(miniGrid.padding(iconSide * 0.1))
                 .frame(width: iconSide, height: iconSide)
@@ -46,18 +47,18 @@ struct GroupIconView: View {
                 )
                 .overlay(
                     RoundedRectangle(cornerRadius: iconSide * 0.26, style: .continuous)
-                        .strokeBorder(selected ? Theme.accent : .clear, lineWidth: 1.5)
+                        .strokeBorder(selected ? theme.accent : .clear, lineWidth: 1.5)
                 )
                 // Цель растёт при наведении (1.12) и сильнее после паузы (1.2) — как в iOS.
-                .scaleEffect(hovering && !drag.isDragging ? 1.06
+                .scaleEffect(hovering && !drag.isDragging && !state.settings.reduceMotion ? 1.06
                              : (isGroupCandidate ? 1.2 : (isPendingCandidate ? 1.12 : 1.0)))
-                .animation(.spring(duration: 0.18), value: hovering)
-                .animation(.spring(duration: 0.16), value: isPendingCandidate)
-                .animation(.spring(duration: 0.16), value: isGroupCandidate)
+                .animation(state.settings.reduceMotion ? nil : .spring(duration: 0.18), value: hovering)
+                .animation(state.settings.reduceMotion ? nil : .spring(duration: 0.16), value: isPendingCandidate)
+                .animation(state.settings.reduceMotion ? nil : .spring(duration: 0.16), value: isGroupCandidate)
 
             Text(group.name)
                 .font(.ui(12.5, .medium))
-                .foregroundStyle(Theme.text)
+                .foregroundStyle(theme.text)
                 .lineLimit(1)
                 .truncationMode(.tail)
         }
@@ -78,11 +79,15 @@ struct GroupIconView: View {
         .accessibilityHidden(!pageAccessibilityVisible || isBeingDragged)
         .task(id: "\(group.allAppPaths.prefix(mini * mini).joined())|\(mini)|\(state.iconRevision)") {
             let side = miniSide * displayScale
+            var images: [String: NSImage] = [:]
             for path in group.allAppPaths.prefix(mini * mini) {
-                miniIcons[path] = await IconCache.shared.icon(
+                guard !Task.isCancelled else { return }
+                images[path] = await IconCache.shared.icon(
                     for: path, pixelSize: min(side, 128),
                     customIconFile: state.appsByPath[path]?.customIconPath)
             }
+            guard !Task.isCancelled else { return }
+            miniIcons = images
         }
     }
 

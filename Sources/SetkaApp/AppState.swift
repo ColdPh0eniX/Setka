@@ -6,11 +6,13 @@ struct GridSettingsDraft: Equatable {
     var columns: Int
     var rows: Int
     var iconSize: Double
+    var workshopIconSize: Double
 
     init(_ settings: AppSettings) {
         columns = settings.columns
         rows = settings.rows
         iconSize = settings.iconSize
+        workshopIconSize = settings.workshopIconSize
     }
 
     func merging(into settings: AppSettings, changedFrom base: Self) -> AppSettings {
@@ -18,6 +20,7 @@ struct GridSettingsDraft: Equatable {
         if columns != base.columns { merged.columns = columns }
         if rows != base.rows { merged.rows = rows }
         if iconSize != base.iconSize { merged.iconSize = iconSize }
+        if workshopIconSize != base.workshopIconSize { merged.workshopIconSize = workshopIconSize }
         return merged.clamped()
     }
 }
@@ -119,18 +122,21 @@ final class AppState: ObservableObject {
     /// Приложения сетки — без мастерской: у неё своя витрина (полка), и в
     /// страницы с поиском она не подмешивается, иначе иконка была бы сразу
     /// в двух местах, а перенос из результатов поиска вернул бы её в layout.json.
-    private var sortedApps: [AppItem] {
-        appsByPath.values
-            .filter { !$0.isDev }
-            .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
-    }
+    // Rebuild these indexes only when a scan completes, never per drag or keystroke.
+    private var sortedApps: [AppItem] = []
+    private(set) var workshopApps: [AppItem] = []
 
-    /// Полка мастерской: приложения из манифестов DevApps, по имени.
-    /// Это НЕ часть раскладки — отдельный слой под сеткой, виден на всех страницах.
-    var workshopApps: [AppItem] {
-        appsByPath.values
-            .filter(\.isDev)
-            .sorted(by: WorkshopPresentation.orderedBefore)
+    private func indexApps(_ items: [AppItem]) {
+        let index = Dictionary(items.map { ($0.path, $0) }, uniquingKeysWith: { _, last in last })
+        // The scanner already returns name order. Keep its long sorted runs instead
+        // of sorting randomized dictionary values. Resolve duplicate paths first.
+        let unique = index.count == items.count ? items : Array(index.values)
+        sortedApps = unique.filter { !$0.isDev }.sorted {
+            let comparison = $0.name.localizedStandardCompare($1.name)
+            return comparison == .orderedSame ? $0.path < $1.path : comparison == .orderedAscending
+        }
+        workshopApps = index.values.filter(\.isDev).sorted(by: WorkshopPresentation.orderedBefore)
+        appsByPath = index
     }
 
     /// Read only: uses the last loaded shelf snapshot even when the shelf is hidden.
@@ -418,7 +424,7 @@ final class AppState: ObservableObject {
             let merged = LayoutMerger.merge(layout: requestedLayout ?? self.layout,
                 scannedPaths: items.map(\.path), itemsPerPage: targetSettings.columns * targetSettings.rows,
                 devPaths: Set(items.filter(\.isDev).map(\.path)))
-            self.appsByPath = Dictionary(items.map { ($0.path, $0) }, uniquingKeysWith: { _, last in last })
+            self.indexApps(items)
             IconCache.shared.invalidateAll()
             self.iconRevision &+= 1
             let before = self.auditState
@@ -610,16 +616,18 @@ final class AppState: ObservableObject {
     }
 
     /// Поменять страницы местами (менеджер страниц). «Главная» следует за своей страницей.
-    func movePage(from: Int, to: Int) {
+    @discardableResult
+    func movePage(from: Int, to: Int) -> Bool {
         guard layout.pages.indices.contains(from), layout.pages.indices.contains(to),
-              from != to else { return }
-        updateLayout { $0.pages.swapAt(from, to) }
-        var fresh = settings
-        if fresh.homePage == from { fresh.homePage = to }
-        else if fresh.homePage == to { fresh.homePage = from }
-        if fresh != settings { applySettings(fresh, persist: true) }
-        if currentPage == from { currentPage = to }
-        else if currentPage == to { currentPage = from }
+              from != to, admit(.layout, actor: .human, reason: nil) == nil else { return false }
+        func destination(_ i: Int) -> Int { i == from ? to : (i == to ? from : i) }
+        var next = auditState
+        next.layout.pages.swapAt(from, to)
+        next.settings.homePage = destination(settings.homePage)
+        let selected = destination(currentPage)
+        guard commit(next, operation: .layout, actor: .human, reason: nil) == nil else { return false }
+        currentPage = selected
+        return true
     }
 
     func renamePage(_ index: Int, to name: String) {
@@ -767,7 +775,7 @@ final class AppState: ObservableObject {
     // MARK: - Показ/скрытие
 
     func willShow() {
-        scrollRouting.reset()
+        resetScrolling()
         searchQuery = ""
         selectedID = nil
         openGroupID = nil
@@ -803,6 +811,7 @@ final class AppState: ObservableObject {
             closeSettingsPreview()
             return true
         }
+        if showPageManager { return PageManagerInput.handleKey(event, editing: textEditingIsActive) }
         // Имя папки/страницы редактирует TextField, не глобальная навигация.
         guard !textEditingIsActive else { return false }
         let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
@@ -882,37 +891,47 @@ final class AppState: ObservableObject {
     private var dragAccumulator: CGFloat = 0
     private var lastDragDelta: CGFloat = 0
 
+    func resetScrolling() {
+        scrollRouting.reset()
+        resetPan()
+    }
+
+    private func resetPan() {
+        dragAccumulator = 0
+        lastDragDelta = 0
+        if PagingState.shared.dragOffset != 0 { PagingState.shared.dragOffset = 0 }
+    }
+
     @discardableResult
     func handleScroll(_ event: NSEvent) -> Bool {
-        guard settingsPreview == nil else { return false }
+        guard settingsPreview == nil, openGroupID == nil, folderDropPrompt == nil else { return false }
+        if showPageManager && textEditingIsActive { return true }
         var point = event.locationInWindow
         if let view = event.window?.contentView {
             point = view.convert(point, from: nil)
             if !view.isFlipped { point.y = view.bounds.height - point.y }
         }
-        if scrollRouting.routesToShelf(phase: event.phase, momentum: event.momentumPhase,
-            insideShelf: DragController.shared.shelfFrame.contains(point)) { return false }
-        // Инерция тачпада игнорируется: страница выбрана в момент отпускания.
-        guard event.momentumPhase.isEmpty else { return true }
-
-        // Горизонтальный свайп приоритетен; вертикальный тоже листает.
-        let delta = abs(event.scrollingDeltaX) >= abs(event.scrollingDeltaY)
-            ? event.scrollingDeltaX
-            : event.scrollingDeltaY
-
-        if event.phase.contains(.began) {
-            dragAccumulator = 0
-            lastDragDelta = 0
-        } else if event.phase.contains(.changed) {
-            dragAccumulator += delta
-            lastDragDelta = delta
-            PagingState.shared.dragOffset = rubberBanded(dragAccumulator)
-        } else if event.phase.contains(.ended) || event.phase.contains(.cancelled) {
-            settlePages()
-        } else if event.phase.isEmpty {
-            // Колесо мыши шлёт события без фаз — дискретное перелистывание.
-            if delta <= -3 { goToPage(currentPage + 1) }
-            else if delta >= 3 { goToPage(currentPage - 1) }
+        let action = scrollRouting.action(
+            x: event.scrollingDeltaX, y: event.scrollingDeltaY,
+            precise: event.hasPreciseScrollingDeltas, time: event.timestamp,
+            phase: event.phase, momentum: event.momentumPhase,
+            insideShelf: settings.showWorkshop && DragController.shared.shelfFrame.contains(point),
+            pageManager: showPageManager)
+        switch action {
+        case .handled: break
+        case .native: return false
+        case .moveShelf(let distance): WorkshopWheel.move(by: distance)
+        case .step(let step):
+            if showPageManager { PageManagerInput.turn(by: step) }
+            else { goToPage(currentPage + step) }
+        case .pan(let delta):
+            if event.phase.contains(.began) { resetPan() }
+            if delta != 0 {
+                let width = max(PagingState.shared.width, 1)
+                panPages(accumulated: min(max(dragAccumulator + delta, -width), width))
+            }
+        case .cancel: resetPan()
+        case .settle: settlePages()
         }
         return true
     }
@@ -932,7 +951,8 @@ final class AppState: ObservableObject {
     private func rubberBanded(_ raw: CGFloat) -> CGFloat {
         let width = max(PagingState.shared.width, 1)
         let total = -CGFloat(currentPage) * width + raw
-        let minTotal = -CGFloat(max(pages.count - 1, 0)) * width
+        let pageCount = searchQuery.isEmpty ? layout.pages.count : pages.count
+        let minTotal = -CGFloat(max(pageCount - 1, 0)) * width
         if total > 0 {
             return raw - total + total * 0.25
         }
@@ -946,39 +966,16 @@ final class AppState: ObservableObject {
     /// Отпускание: открывается страница, занявшая большую часть экрана (или флик).
     private func settlePages() {
         let paging = PagingState.shared
-        let width = max(paging.width, 1)
-        let fraction = -paging.dragOffset / width
-        var target = currentPage + Int(fraction.rounded())
-        if target == currentPage {
-            if lastDragDelta < -8, fraction > 0.03 { target += 1 }
-            else if lastDragDelta > 8, fraction < -0.03 { target -= 1 }
-        }
-        target = min(max(target, 0), max(pages.count - 1, 0))
+        let step = PageWheel.swipeStep(offset: paging.dragOffset, width: paging.width,
+                                       lastDelta: lastDragDelta)
+        let target = min(max(currentPage + step, 0), max(pages.count - 1, 0))
 
         dragAccumulator = 0
         lastDragDelta = 0
-        withAnimation(.spring(duration: 0.32, bounce: 0.14)) {
+        withAnimation(settings.reduceMotion ? nil : .spring(duration: 0.32, bounce: 0.14)) {
             currentPage = target
             paging.dragOffset = 0
         }
         selectedID = nil
-    }
-}
-
-/// Назначение жеста фиксируется в began и сохраняется через ended в momentum.
-/// Колесо без фаз имеет отдельное назначение на каждое событие.
-struct ScrollGestureRouting {
-    private var shelf: Bool?
-    mutating func reset() { shelf = nil }
-    mutating func routesToShelf(phase: NSEvent.Phase, momentum: NSEvent.Phase,
-                               insideShelf: Bool) -> Bool {
-        if phase.contains(.began) || (phase.isEmpty && momentum.isEmpty) || shelf == nil {
-            shelf = insideShelf
-        }
-        let result = shelf ?? false
-        if phase.contains(.cancelled) || momentum.contains(.ended) || momentum.contains(.cancelled) {
-            shelf = nil
-        }
-        return result
     }
 }

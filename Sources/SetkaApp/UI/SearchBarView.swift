@@ -3,6 +3,7 @@ import SwiftUI
 /// Строка поиска: настоящее поле ввода. Печатать можно и «с ходу» —
 /// фокус ставится при показе оверлея и по клику.
 struct SearchBarView: View {
+    @Environment(\.setkaPalette) private var theme
     @ObservedObject private var state = AppState.shared
     @FocusState private var focused: Bool
 
@@ -10,13 +11,13 @@ struct SearchBarView: View {
         HStack(spacing: 8) {
             Image(systemName: "magnifyingglass")
                 .font(.system(size: 13, weight: .medium))
-                .foregroundStyle(Theme.textDim)
+                .foregroundStyle(theme.textDim)
 
             TextField("Поиск", text: $state.searchQuery, prompt: Text(verbatim: ""))
                 .textFieldStyle(.plain)
                 .font(.ui(14))
-                .foregroundStyle(Theme.text)
-                .tint(Theme.accent)
+                .foregroundStyle(theme.text)
+                .tint(theme.accent)
                 .accessibilityLabel("Поиск")
                 .focused($focused)
                 .frame(width: 210, height: 22)
@@ -24,7 +25,7 @@ struct SearchBarView: View {
                     if state.searchQuery.isEmpty {
                         Text("Поиск")
                             .font(.ui(14))
-                            .foregroundStyle(Theme.textDim)
+                            .foregroundStyle(theme.textDim)
                             .padding(.leading, 5)
                             .allowsHitTesting(false)
                             .accessibilityHidden(true)
@@ -37,29 +38,32 @@ struct SearchBarView: View {
             } label: {
                 Image(systemName: "xmark.circle.fill")
                     .font(.system(size: 12))
-                    .foregroundStyle(Theme.textDim)
+                    .foregroundStyle(theme.textDim)
             }
             .buttonStyle(.plain)
             .opacity(state.searchQuery.isEmpty ? 0 : 1)
         }
         .padding(.horizontal, 14)
         .frame(height: 34)
-        .background(Capsule().fill(Theme.surface.opacity(0.82)))
+        .background(Capsule().fill(theme.surface.opacity(0.82)))
         .overlay(
             // Грань стекла: тонкая линия, при активном поиске — шампань.
             Capsule().strokeBorder(
-                state.searchQuery.isEmpty ? Theme.line : Theme.accent.opacity(0.6),
+                state.searchQuery.isEmpty ? theme.line : theme.accent.opacity(0.6),
                 lineWidth: 1
             )
         )
         .contentShape(Capsule())
         .onTapGesture { focused = true }
-        .onAppear { focused = true }
+        .onAppear { focused = !state.showPageManager && state.settingsPreview == nil }
+        .onChange(of: state.showPageManager) {
+            focused = state.overlayIsVisible && !state.showPageManager && state.settingsPreview == nil
+        }
         .onChange(of: state.overlayIsVisible) {
-            if state.overlayIsVisible && state.settingsPreview == nil { focused = true }
+            if state.overlayIsVisible && !state.showPageManager && state.settingsPreview == nil { focused = true }
         }
         .onChange(of: state.settingsPreview != nil) {
-            focused = state.overlayIsVisible && state.settingsPreview == nil
+            focused = state.overlayIsVisible && !state.showPageManager && state.settingsPreview == nil
         }
     }
 }

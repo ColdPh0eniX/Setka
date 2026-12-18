@@ -14,44 +14,41 @@ public struct AppScanner: Sendable {
     /// читаются из папки DevApps.
     public func scan(roots: [URL] = AppScanner.defaultRoots,
                      extraManifests: [DevAppManifest]? = nil) -> [AppItem] {
-        var seen = Set<String>()
+        // Индекс живёт один скан. Для уже установленной программы используем
+        // найденный путь без повторного обхода всех пакетов и их симлинков.
+        var indexByPath: [String: Int] = [:]
         var items: [AppItem] = []
         for root in roots {
-            scanDirectory(root, depth: 0, seen: &seen, into: &items)
+            scanDirectory(root, depth: 0, indexByPath: &indexByPath, into: &items)
         }
 
         // Приложения в разработке — из манифестов DevApps.
         for manifest in extraManifests ?? DevApps.manifests() {
             let url = URL(fileURLWithPath: manifest.path)
             let resolved = url.resolvingSymlinksInPath().path
-            if seen.contains(resolved) {
-                // Уже найдено в стандартных папках — только пометить как dev.
-                if let index = items.firstIndex(where: {
-                    $0.url.resolvingSymlinksInPath().path == resolved
-                }) {
-                    items[index].isDev = true
-                    if let name = manifest.name { items[index].name = name }
-                    items[index].customIconPath = manifest.icon
-                    items[index].appID = manifest.appID
-                    items[index].stage = manifest.stage
-                }
-                continue
+            let index: Int
+            if let existing = indexByPath[resolved] {
+                index = existing
+            } else {
+                guard let item = makeItem(url: url) else { continue }
+                index = items.count
+                indexByPath[resolved] = index
+                items.append(item)
             }
-            seen.insert(resolved)
-            guard var item = makeItem(url: url) else { continue }
-            if let name = manifest.name { item.name = name }
-            item.isDev = true
-            item.customIconPath = manifest.icon
-            item.appID = manifest.appID
-            item.stage = manifest.stage
-            items.append(item)
+            if let name = manifest.name { items[index].name = name }
+            items[index].isDev = true
+            items[index].customIconPath = manifest.icon
+            items[index].appID = manifest.appID
+            items[index].familyID = manifest.familyID
+            items[index].stage = manifest.stage
+            items[index].version = manifest.version
         }
 
         return items.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
     }
 
     private func scanDirectory(_ dir: URL, depth: Int,
-                               seen: inout Set<String>, into items: inout [AppItem]) {
+                               indexByPath: inout [String: Int], into items: inout [AppItem]) {
         let fm = FileManager.default
         guard let children = try? fm.contentsOfDirectory(
             at: dir,
@@ -62,14 +59,12 @@ public struct AppScanner: Sendable {
         for url in children {
             if url.pathExtension == "app" {
                 let resolved = url.resolvingSymlinksInPath().path
-                guard !seen.contains(resolved) else { continue }
-                seen.insert(resolved)
-                if let item = makeItem(url: url) {
-                    items.append(item)
-                }
+                guard indexByPath[resolved] == nil, let item = makeItem(url: url) else { continue }
+                indexByPath[resolved] = items.count
+                items.append(item)
             } else if depth == 0,
                       (try? url.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true {
-                scanDirectory(url, depth: 1, seen: &seen, into: &items)
+                scanDirectory(url, depth: 1, indexByPath: &indexByPath, into: &items)
             }
         }
     }

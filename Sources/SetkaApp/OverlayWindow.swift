@@ -122,7 +122,7 @@ final class OverlayController: NSObject, NSWindowDelegate {
     func openSettings() {
         if !isVisible || hideWork != nil { show() }
         DragController.shared.cancel()
-        PagingState.shared.dragOffset = 0
+        AppState.shared.resetScrolling()
         AppState.shared.openSettingsPreview()
     }
 
@@ -218,7 +218,8 @@ final class OverlayController: NSObject, NSWindowDelegate {
             return AppState.shared.handleKey(event) ? nil : event
         }
         scrollMonitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self] event in
-            guard let self, let panel = self.panel, panel.isVisible,
+            guard let self, self.backgroundPicker == nil, self.hideWork == nil,
+                  let panel = self.panel, panel.isVisible,
                   event.window === panel else { return event }
             return AppState.shared.handleScroll(event) ? nil : event
         }

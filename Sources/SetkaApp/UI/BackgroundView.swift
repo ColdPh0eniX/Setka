@@ -21,13 +21,14 @@ struct BackgroundView: View {
 
 /// Медленные графитовые волны с едва тёплым отсветом шампани по центру.
 private struct AnimatedGraphiteWaves: View {
+    @Environment(\.setkaPalette) private var theme
     let frozen: Bool
 
     var body: some View {
         if frozen {
             mesh(at: 0)
         } else {
-            TimelineView(.animation(minimumInterval: 1.0 / 20.0)) { context in
+            TimelineView(.animation(minimumInterval: 1.0 / 10.0)) { context in
                 mesh(at: context.date.timeIntervalSinceReferenceDate)
             }
         }
@@ -48,28 +49,19 @@ private struct AnimatedGraphiteWaves: View {
                 [0, 1], [0.5, 1], [1, 1],
             ],
             colors: [
-                graphite(0x15181B), graphite(0x1B1D1F), graphite(0x15181B),
-                graphite(0x1B1D1F), warmGlow, graphite(0x24272A),
-                graphite(0x15181B), graphite(0x1B1D1F), graphite(0x15181B),
+                theme.background, theme.surface, theme.background,
+                theme.surface, theme.glow, theme.raised,
+                theme.background, theme.surface, theme.background,
             ]
         )
         .ignoresSafeArea()
     }
 
-    private func graphite(_ hex: UInt32) -> Color {
-        Color(red: Double((hex >> 16) & 0xFF) / 255,
-              green: Double((hex >> 8) & 0xFF) / 255,
-              blue: Double(hex & 0xFF) / 255)
-    }
-
-    /// Графит с примесью шампани — тёплое пятно в центре, ~10% по правилу 60-30-10.
-    private var warmGlow: Color {
-        Color(red: 0x2E / 255, green: 0x2A / 255, blue: 0x22 / 255)
-    }
 }
 
 /// Пользовательское изображение: aspect fill + лёгкое затемнение для читаемости.
 private struct ImageBackground: View {
+    @Environment(\.setkaPalette) private var theme
     let path: String
     let revision: Int
     @State private var image: NSImage?
@@ -85,7 +77,7 @@ private struct ImageBackground: View {
                     .clipped()
                     .overlay(Color.black.opacity(0.35))
             } else {
-                Theme.background
+                theme.background
             }
         }
         .onAppear { image = NSImage(contentsOfFile: path) }

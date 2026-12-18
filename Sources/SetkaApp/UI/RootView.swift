@@ -4,6 +4,19 @@ import SetkaCore
 /// Корневой вид оверлея: фон, поиск, страницы, группа, перетаскиваемая иконка.
 struct RootView: View {
     @ObservedObject private var state = AppState.shared
+
+    var body: some View {
+        let palette = Theme.palette(for: state.settings.appearance)
+        GridOverlay()
+            .environment(\.setkaPalette, palette)
+            .tint(palette.accent)
+            .environment(\.colorScheme, .dark)
+    }
+}
+
+private struct GridOverlay: View {
+    @Environment(\.setkaPalette) private var theme
+    @ObservedObject private var state = AppState.shared
     @ObservedObject private var drag = DragController.shared
     @State private var isPanningPages = false
     @State private var showInfo = false
@@ -24,7 +37,9 @@ struct RootView: View {
         let pageName = previewLayout.flatMap {
             $0.pages.indices.contains(page) ? $0.pages[page].name : nil
         } ?? (previewing ? nil : state.currentPageName)
-        let panelWidth = min(420, max(260, viewport.size.width * 0.34))
+        let panelWidth = min(max(0, viewport.size.width - 40), min(408, max(344, viewport.size.width * 0.31)))
+        let hasShelf = settings.showWorkshop && !state.workshopApps.isEmpty
+        let isCovered = previewing || state.showPageManager
         ZStack {
             BackgroundView()
                 .contentShape(Rectangle())
@@ -41,17 +56,18 @@ struct RootView: View {
                 if let error = state.persistenceError {
                     HStack(spacing: 12) {
                         Label(error, systemImage: "exclamationmark.triangle")
-                            .font(.ui(12)).foregroundStyle(Theme.text)
+                            .font(.ui(12)).foregroundStyle(theme.text)
                         Spacer()
                         Button("Закрыть") { state.dismissPersistenceError() }.buttonStyle(.plain)
                     }
-                    .padding(12).background(Theme.raised)
-                    .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Theme.accent, lineWidth: 1))
+                    .padding(12).background(theme.raised)
+                    .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(theme.accent, lineWidth: 1))
                     .padding(.horizontal, 36).padding(.top, 12)
                     .accessibilityLabel("Не удалось сохранить изменение. " + error)
                     .opacity(previewing ? 0 : 1)
                 }
                 SearchBarView()
+                    .disabled(previewing)
                     .padding(.top, 48)
                     .padding(.bottom, 10)
 
@@ -59,7 +75,7 @@ struct RootView: View {
                 Text(pageName ?? " ")
                     .font(.display(15, .medium))
                     .tracking(1.2)
-                    .foregroundStyle(Theme.textDim)
+                    .foregroundStyle(theme.textDim)
                     .frame(height: 18)
                     .padding(.bottom, 8)
                     .allowsHitTesting(false)
@@ -69,32 +85,26 @@ struct RootView: View {
                     Spacer()
                     Text(isSearching ? "Ничего не найдено" : "Приложения не найдены")
                         .font(.ui(16))
-                        .foregroundStyle(Theme.textDim)
+                        .foregroundStyle(theme.textDim)
                         .allowsHitTesting(false)
                     Spacer()
                 } else {
                     PagesView(pages: pages, page: page, columns: settings.columns,
-                              rows: settings.rows, previewing: previewing)
+                              rows: settings.rows, previewing: previewing, reduceMotion: settings.reduceMotion)
                 }
 
-                // Полка мастерской — под сеткой, над точками, на всех страницах.
-                // Пустая не занимает ни пикселя (см. WorkshopShelfView).
-                if state.settings.showWorkshop { WorkshopShelfView() }
+                PageDotsView(count: pages.count, page: page, reduceMotion: settings.reduceMotion,
+                             choose: { state.goToPage($0) })
+                    .padding(.top, 8)
+                    .padding(.bottom, hasShelf ? 10 : 28)
 
-                Group {
-                    if previewing, pages.count > 1 {
-                        Text("Страница \(page + 1) из \(pages.count)")
-                            .font(.ui(12)).foregroundStyle(Theme.textDim)
-                            .frame(height: 20)
-                    } else {
-                        PageDotsView()
-                    }
+                if hasShelf {
+                    WorkshopShelfView(iconLimit: ResponsiveIconLayout.shelfLimit(viewport: viewport.size))
+                        .padding(.bottom, 24)
                 }
-                    .padding(.bottom, 28)
-                    .padding(.top, 12)
             }
-            .disabled(previewing)
-            .allowsHitTesting(!previewing)
+            .disabled(state.showPageManager)
+            .allowsHitTesting(!isCovered)
             .blur(radius: state.openGroupID != nil || state.folderDropPrompt != nil
                   || state.showPageManager ? 8 : 0)
             .accessibilityHidden(previewing || state.openGroupID != nil
@@ -127,51 +137,51 @@ struct RootView: View {
 
             // Шестерёнка настроек в правом верхнем углу;
             // слева — признак включённого режима 2 (одна деталь, без анимации).
-            if !previewing {
-            VStack {
-                HStack {
-                    if state.controlMode {
-                        ControlModeMark()
-                            .padding(.top, 44)
-                            .padding(.leading, 28)
-                    }
-                    Spacer()
-                    CornerButton(symbol: "gearshape", label: "Настройки") {
-                        showInfo = false
-                        OverlayController.shared.openSettings()
-                    }
-                    .overlay(alignment: .topTrailing) {
-                        if updates.offer != nil {
-                            Circle().fill(Theme.accent).frame(width: 8, height: 8)
-                                .allowsHitTesting(false)
+            if !isCovered, state.openGroupID == nil, state.folderDropPrompt == nil {
+                VStack {
+                    HStack {
+                        if state.controlMode {
+                            ControlModeMark()
+                                .padding(.top, 44)
+                                .padding(.leading, 28)
                         }
+                        Spacer()
+                        CornerButton(symbol: "gearshape", label: "Настройки") {
+                            showInfo = false
+                            OverlayController.shared.openSettings()
+                        }
+                        .overlay(alignment: .topTrailing) {
+                            if updates.offer != nil {
+                                Circle().fill(theme.accent).frame(width: 8, height: 8)
+                                    .allowsHitTesting(false)
+                            }
+                        }
+                        .accessibilityValue(updates.offer == nil ? "" : "Доступно бета-обновление")
+                        .padding(.top, 44)
+                        .padding(.trailing, 28)
                     }
-                    .accessibilityValue(updates.offer == nil ? "" : "Доступно бета-обновление")
-                    .padding(.top, 44)
-                    .padding(.trailing, 28)
-                }
-                Spacer()
-            }
-
-            // «i» — о программе (слева внизу); страницы — справа внизу.
-            VStack {
-                Spacer()
-                HStack {
-                    CornerButton(symbol: "info") {
-                        showInfo.toggle()
-                    }
-                    .popover(isPresented: $showInfo, arrowEdge: .top) {
-                        InfoPopover()
-                    }
-                    .padding(.leading, 28)
                     Spacer()
-                    CornerButton(symbol: "rectangle.stack") {
-                        state.showPageManager.toggle()
-                    }
-                    .padding(.trailing, 28)
                 }
-                .padding(.bottom, 28)
-            }
+
+                // «i» — о программе (слева внизу); страницы — справа внизу.
+                VStack {
+                    Spacer()
+                    HStack {
+                        CornerButton(symbol: "info", label: "О Сетке") {
+                            showInfo.toggle()
+                        }
+                        .popover(isPresented: $showInfo, arrowEdge: .top) {
+                            InfoPopover()
+                        }
+                        .padding(.leading, 28)
+                        Spacer()
+                        CornerButton(symbol: "rectangle.stack", label: "Страницы") {
+                            state.showPageManager.toggle()
+                        }
+                        .padding(.trailing, 28)
+                    }
+                    .padding(.bottom, 28)
+                }
             }
 
             // Менеджер страниц.
@@ -185,26 +195,33 @@ struct RootView: View {
         }
         .overlay(alignment: .trailing) {
             if previewing {
-                SettingsView(state: state, close: state.closeSettingsPreview,
-                             chooseBackgroundImage: OverlayController.shared.chooseBackgroundImage)
-                    .frame(width: panelWidth)
-                    .padding(.trailing, 20)
-                    .padding(.vertical, 24)
+                ZStack(alignment: .trailing) {
+                    // Consume the dismissing click before it can reach an app or close the grid.
+                    Color.clear
+                        .contentShape(Rectangle())
+                        .onTapGesture { state.closeSettingsPreview() }
+                        .accessibilityHidden(true)
+                    SettingsView(state: state, close: state.closeSettingsPreview,
+                                 chooseBackgroundImage: OverlayController.shared.chooseBackgroundImage)
+                        .frame(width: panelWidth, height: min(690, max(200, viewport.size.height - 48)))
+                        .contentShape(Rectangle())
+                        .padding(.trailing, 20)
+                }
             }
         }
         .environment(\.gridIconLimit, ResponsiveIconLayout.side(
             viewport: viewport.size, configured: CGFloat(settings.iconSize),
             columns: settings.columns, rows: settings.rows,
-            hasShelf: state.settings.showWorkshop && !state.workshopApps.isEmpty,
-            hasError: state.persistenceError != nil))
+            hasShelf: hasShelf, hasError: state.persistenceError != nil,
+            shelfSize: CGFloat(settings.workshopIconSize)))
         .coordinateSpace(name: "root")
         // Жест переноса живёт на корневом слое: он не умирает, когда иконка
         // исчезает из иерархии (смыкание ряда, перелистывание страниц).
-        .simultaneousGesture(rootDragGesture, including: previewing ? .subviews : .all)
+        .simultaneousGesture(rootDragGesture, including: isCovered ? .subviews : .all)
         .ignoresSafeArea()
-        .animation(.spring(duration: 0.25), value: state.openGroupID)
-        .animation(.spring(duration: 0.22), value: state.folderDropPrompt)
-        .animation(.spring(duration: 0.22), value: state.showPageManager)
+        .animation(settings.reduceMotion ? nil : .spring(duration: 0.25), value: state.openGroupID)
+        .animation(settings.reduceMotion ? nil : .spring(duration: 0.22), value: state.folderDropPrompt)
+        .animation(settings.reduceMotion ? nil : .spring(duration: 0.22), value: state.showPageManager)
         // Раскрытие из иконки Дока (зум от точки клика) / растворение обратно.
         .opacity(state.overlayIsVisible ? 1 : 0)
         .scaleEffect(
@@ -223,12 +240,12 @@ struct RootView: View {
     private var rootDragGesture: some Gesture {
         DragGesture(minimumDistance: 6, coordinateSpace: .named("root"))
             .onChanged { value in
-                guard state.settingsPreview == nil else { return }
+                guard state.settingsPreview == nil, !state.showPageManager else { return }
                 // Жест начался на полке мастерской — не наш: оттуда ничего
                 // не таскают, и страницы ею не листают. Проверка пустоты полки
                 // тут не лишняя: если рамка вдруг осталась от прошлой полки,
                 // она не должна глотать жесты по сетке.
-                if !drag.isDragging, !isPanningPages, !state.workshopApps.isEmpty,
+                if !drag.isDragging, !isPanningPages, state.settings.showWorkshop, !state.workshopApps.isEmpty,
                    drag.shelfFrame.contains(value.startLocation) { return }
                 if drag.isDragging {
                     drag.update(location: value.location)
@@ -244,7 +261,7 @@ struct RootView: View {
                 }
             }
             .onEnded { _ in
-                guard state.settingsPreview == nil else {
+                guard state.settingsPreview == nil, !state.showPageManager else {
                     isPanningPages = false
                     return
                 }
@@ -294,6 +311,7 @@ private struct PagesView: View {
     let columns: Int
     let rows: Int
     let previewing: Bool
+    let reduceMotion: Bool
     @ObservedObject private var drag = DragController.shared
     @ObservedObject private var paging = PagingState.shared
 
@@ -305,7 +323,7 @@ private struct PagesView: View {
                     Group {
                         if index == page || (!previewing && abs(index - page) == 1) {
                             GridPageView(nodes: previewing ? nodes : drag.displayNodes(nodes, pageIndex: index),
-                                         columns: columns, rows: rows, animateReorder: !previewing)
+                                         columns: columns, rows: rows, animateReorder: !previewing && !reduceMotion)
                                 .accessibilityElement(children: .contain)
                                 .accessibilityHidden(index != page || previewing)
                                 .environment(\.pageAccessibilityVisible, index == page && !previewing)
@@ -318,7 +336,7 @@ private struct PagesView: View {
             }
             // Живой сдвиг за пальцами + позиция текущей страницы.
             .offset(x: -CGFloat(page) * geo.size.width + (previewing ? 0 : paging.dragOffset))
-            .animation(previewing ? nil : .spring(duration: 0.32, bounce: 0.12), value: page)
+            .animation(previewing || reduceMotion ? nil : .spring(duration: 0.32, bounce: 0.12), value: page)
             .onAppear { registerMetrics(geo) }
             .onChange(of: geo.frame(in: .named("root"))) { registerMetrics(geo) }
             .onChange(of: columns) { registerMetrics(geo) }
@@ -340,6 +358,7 @@ private struct PagesView: View {
 
 /// Круглая стеклянная кнопка в углу экрана.
 private struct CornerButton: View {
+    @Environment(\.setkaPalette) private var theme
     let symbol: String
     var label: String? = nil
     let action: () -> Void
@@ -348,10 +367,10 @@ private struct CornerButton: View {
         Button(action: action) {
             Image(systemName: symbol)
                 .font(.system(size: 15, weight: .medium))
-                .foregroundStyle(Theme.textDim)
+                .foregroundStyle(theme.textDim)
                 .frame(width: 34, height: 34)
-                .background(Circle().fill(Theme.surface.opacity(0.85)))
-                .overlay(Circle().strokeBorder(Theme.line, lineWidth: 1))
+                .background(Circle().fill(theme.surface.opacity(0.85)))
+                .overlay(Circle().strokeBorder(theme.line, lineWidth: 1))
         }
         .buttonStyle(.plain)
         .accessibilityLabel(label ?? symbol)
@@ -361,25 +380,27 @@ private struct CornerButton: View {
 /// Признак режима 2: человек должен видеть, что Сетка не только его.
 /// Скромно — точка шампань и подпись, без анимации и без кнопки.
 private struct ControlModeMark: View {
+    @Environment(\.setkaPalette) private var theme
     var body: some View {
         HStack(spacing: 7) {
             Circle()
-                .fill(Theme.accent)
+                .fill(theme.accent)
                 .frame(width: 5, height: 5)
             Text("Лана за пультом")
                 .font(.ui(11.5))
-                .foregroundStyle(Theme.textDim)
+                .foregroundStyle(theme.textDim)
         }
         .padding(.horizontal, 11)
         .frame(height: 26)
-        .background(Capsule().fill(Theme.surface.opacity(0.85)))
-        .overlay(Capsule().strokeBorder(Theme.line, lineWidth: 1))
+        .background(Capsule().fill(theme.surface.opacity(0.85)))
+        .overlay(Capsule().strokeBorder(theme.line, lineWidth: 1))
         .allowsHitTesting(false)
     }
 }
 
 /// О программе: автор, назначение, ссылка на сайт.
 private struct InfoPopover: View {
+    @Environment(\.setkaPalette) private var theme
     private var version: String {
         Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev"
     }
@@ -388,35 +409,36 @@ private struct InfoPopover: View {
         VStack(spacing: 10) {
             Text("Сетка")
                 .font(.display(21, .semibold))
-                .foregroundStyle(Theme.text)
+                .foregroundStyle(theme.text)
 
             Text("Версия \(version) (\(BetaUpdates.build)) · Бета")
                 .font(.ui(11.5))
-                .foregroundStyle(Theme.textDim)
+                .foregroundStyle(theme.textDim)
 
             Rectangle()
-                .fill(Theme.accent.opacity(0.55))
+                .fill(theme.accent.opacity(0.55))
                 .frame(width: 36, height: 1)
                 .padding(.vertical, 4)
 
             Text("Разработал Антон Грушин")
                 .font(.ui(12.5))
-                .foregroundStyle(Theme.text.opacity(0.9))
+                .foregroundStyle(theme.text.opacity(0.9))
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
 
             Link("lanaorchestra.com", destination: URL(string: "https://lanaorchestra.com")!)
                 .font(.ui(13, .medium))
-                .foregroundStyle(Theme.accent)
+                .foregroundStyle(theme.accent)
         }
         .padding(20)
         .frame(width: 250)
-        .background(Theme.surface)
+        .background(theme.surface)
     }
 }
 
 /// Иконка под курсором во время перетаскивания.
 private struct DraggedNodeView: View {
+    @Environment(\.setkaPalette) private var theme
     let node: GridNode
 
     @ObservedObject private var state = AppState.shared
@@ -433,7 +455,7 @@ private struct DraggedNodeView: View {
                     .frame(width: side, height: side)
             } else {
                 RoundedRectangle(cornerRadius: side * 0.22, style: .continuous)
-                    .fill(Theme.raised.opacity(0.8))
+                    .fill(theme.raised.opacity(0.8))
                     .frame(width: side, height: side)
             }
         }

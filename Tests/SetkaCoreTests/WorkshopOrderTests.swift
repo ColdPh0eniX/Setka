@@ -9,7 +9,7 @@ func stableWorkshopOrder() {
     let items = [item("beta", "b"), item("beta", "a"), item("release", "z"), item("rc", "c")]
     for input in [items, Array(items.reversed())] {
         let ordered = input.sorted(by: WorkshopPresentation.orderedBefore)
-        #expect(ordered.map(\.path) == ["z", "c", "a", "b"])
-        #expect(WorkshopPresentation.visible(ordered, expanded: false).map(\.path) == ["z", "c", "a"])
+        #expect(ordered.map(\.path) == ["z", "a", "b", "c"])
+        #expect(WorkshopPresentation.visible(ordered).map(\.path) == ["z", "a", "c"])
     }
 }

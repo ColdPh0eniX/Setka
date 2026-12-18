@@ -4,6 +4,7 @@ import SetkaCore
 /// Раскрытая группа: стеклянная панель с редактируемым именем и содержимым
 /// (приложения и вложенные группы).
 struct GroupView: View {
+    @Environment(\.setkaPalette) private var theme
     let group: GroupNode
 
     @ObservedObject private var state = AppState.shared
@@ -56,12 +57,12 @@ struct GroupView: View {
         .frame(width: 620)
         .background(
             RoundedRectangle(cornerRadius: 24, style: .continuous)
-                .fill(Theme.surface.opacity(0.95))
+                .fill(theme.surface.opacity(0.95))
         )
         .overlay(
             RoundedRectangle(cornerRadius: 24, style: .continuous)
                 .strokeBorder(
-                    LinearGradient(colors: [Theme.accent.opacity(0.45), Theme.line],
+                    LinearGradient(colors: [theme.accent.opacity(0.45), theme.line],
                                    startPoint: .top, endPoint: .bottom),
                     lineWidth: 1)
         )
@@ -82,7 +83,7 @@ struct GroupView: View {
                             Text("Назад")
                                 .font(.ui(12.5))
                         }
-                        .foregroundStyle(Theme.textDim)
+                        .foregroundStyle(theme.textDim)
                     }
                     .buttonStyle(.plain)
                     Spacer()
@@ -97,7 +98,7 @@ struct GroupView: View {
                 TextField("Название группы", text: $draftName)
                     .textFieldStyle(.plain)
                     .font(.display(22, .semibold))
-                    .foregroundStyle(Theme.text)
+                    .foregroundStyle(theme.text)
                     .multilineTextAlignment(.center)
                     .focused($nameFocused)
                     .frame(maxWidth: 320)
@@ -108,7 +109,7 @@ struct GroupView: View {
             } else {
                 Text(group.name)
                     .font(.display(22, .semibold))
-                    .foregroundStyle(Theme.text)
+                    .foregroundStyle(theme.text)
                     .onTapGesture {
                         draftName = group.name
                         editingName = true

@@ -10,14 +10,21 @@ public struct DevAppManifest: Codable, Sendable {
     /// Абсолютный путь к кастомной иконке (png), опционально.
     public var icon: String?
     public var appID: String?
+    /// Presentation only. Never used to authorize a bundle or to launch it.
+    public var familyID: String?
     public var stage: String?
+    /// Короткая версия для плашки. Задаётся только автором карточки.
+    public var version: String?
 
-    public init(name: String? = nil, path: String, icon: String? = nil, appID: String? = nil, stage: String? = nil) {
+    public init(name: String? = nil, path: String, icon: String? = nil, appID: String? = nil,
+                stage: String? = nil, version: String? = nil, familyID: String? = nil) {
         self.name = name
         self.path = path
         self.icon = icon
         self.appID = appID
+        self.familyID = familyID
         self.stage = stage
+        self.version = version
     }
 }
 
@@ -196,9 +203,18 @@ public enum DevApps {
                 return .failure(.badMetadata)
             }
         }
+        if let familyID = manifest.familyID, !isValidAppID(familyID) {
+            return .failure(.badMetadata)
+        }
         if let raw = manifest.stage {
             guard let stage = WorkshopStage(manifestValue: raw) else { return .failure(.badMetadata) }
             manifest.stage = stage.rawValue
+        }
+        if let version = manifest.version {
+            // Keep the badge single-line and bounded. Stage and version are independent.
+            guard version.utf8.count <= 16,
+                  version.wholeMatch(of: /[0-9]+(?:\.[0-9]+)*(?:[-+][A-Za-z0-9]+(?:[.+-][A-Za-z0-9]+)*)?/) != nil
+            else { return .failure(.badMetadata) }
         }
         if let icon = manifest.icon {
             guard let project, (icon as NSString).isAbsolutePath,
@@ -343,21 +359,20 @@ public enum DevApps {
         let guideURL = Bundle.main.resourceURL?.appendingPathComponent("GUIDE.md")
         let guideLocation: String
         if let guideURL, FileManager.default.fileExists(atPath: guideURL.path) {
-            guideLocation = "Полный вход: [GUIDE.md](\(guideURL.absoluteString))."
+            guideLocation = "Открой [GUIDE.md](\(guideURL.absoluteString))."
         } else {
-            guideLocation = "Bundled GUIDE.md не найден (например, swift run). Открой GUIDE.md рядом с README.md в исходниках Сетки V1. Не пользуйся старой инструкцией из Library как заменой."
+            guideLocation = "В пакете нет GUIDE.md. Открой GUIDE.md рядом с README.md в исходниках соответствующей сборки Сетки V1."
         }
         return """
-        # Сетка V1: вход для агента
+        # Как добавить приложение на полку Сетки
 
         \(guideLocation)
 
-        Сначала прочитай GUIDE.md. Подготовь учебный manifest ВНЕ DevApps и проверь
-        командой validate-manifest по этому руководству. Лишь после успешной проверки
-        и поручения владельца назначенная редакторка переносит его на живую полку.
-        Запись в DevApps запускает изменение состояния; не используй её как пробу.
-        Help и status не доказывают присутствие конкретного ярлыка.
-        Этот файл только указывает на единый GUIDE.md; правила здесь не дублируются.
+        Для уже установленной программы начни с раздела «Привязка установленной сборки».
+        Для сборки в проекте перейди к разделу «Подготовь одну карточку».
+        Проверь манифест вне DevApps командой validate-manifest. В эту папку пишет
+        только редактор полки. Запись вызывает сканирование и меняет состояние Сетки.
+        После подключения проверь загрузку конкретной карточки через status --path.
         """
     }
 }

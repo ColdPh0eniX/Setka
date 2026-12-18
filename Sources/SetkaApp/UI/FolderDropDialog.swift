@@ -3,6 +3,7 @@ import SetkaCore
 
 /// Диалог при броске папки на папку: «Объединить» или «Вложить».
 struct FolderDropDialog: View {
+    @Environment(\.setkaPalette) private var theme
     let prompt: AppState.FolderDropPrompt
 
     @ObservedObject private var state = AppState.shared
@@ -11,19 +12,19 @@ struct FolderDropDialog: View {
         VStack(spacing: 18) {
             Text("Что сделать с папками?")
                 .font(.display(20, .semibold))
-                .foregroundStyle(Theme.text)
+                .foregroundStyle(theme.text)
 
             // Визуализация: папка → папка.
             HStack(spacing: 14) {
                 folderBadge(prompt.draggedName)
                 Image(systemName: "arrow.right")
                     .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(Theme.accent)
+                    .foregroundStyle(theme.accent)
                 folderBadge(prompt.targetName)
             }
 
             Rectangle()
-                .fill(Theme.accent.opacity(0.5))
+                .fill(theme.accent.opacity(0.5))
                 .frame(width: 36, height: 1)
 
             VStack(spacing: 10) {
@@ -49,7 +50,7 @@ struct FolderDropDialog: View {
                 Button("Отмена") { state.cancelFolderDrop() }
                     .buttonStyle(.plain)
                     .font(.ui(12.5))
-                    .foregroundStyle(Theme.textDim)
+                    .foregroundStyle(theme.textDim)
                     .padding(.top, 2)
             }
         }
@@ -57,12 +58,12 @@ struct FolderDropDialog: View {
         .frame(width: 380)
         .background(
             RoundedRectangle(cornerRadius: 22, style: .continuous)
-                .fill(Theme.surface.opacity(0.97))
+                .fill(theme.surface.opacity(0.97))
         )
         .overlay(
             RoundedRectangle(cornerRadius: 22, style: .continuous)
                 .strokeBorder(
-                    LinearGradient(colors: [Theme.accent.opacity(0.5), Theme.line],
+                    LinearGradient(colors: [theme.accent.opacity(0.5), theme.line],
                                    startPoint: .top, endPoint: .bottom),
                     lineWidth: 1)
         )
@@ -72,20 +73,20 @@ struct FolderDropDialog: View {
     private func folderBadge(_ name: String) -> some View {
         VStack(spacing: 6) {
             RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(Theme.raised.opacity(0.8))
+                .fill(theme.raised.opacity(0.8))
                 .overlay(
                     RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .strokeBorder(Theme.line, lineWidth: 1)
+                        .strokeBorder(theme.line, lineWidth: 1)
                 )
                 .overlay(
                     Image(systemName: "square.grid.2x2")
                         .font(.system(size: 16, weight: .medium))
-                        .foregroundStyle(Theme.accent.opacity(0.8))
+                        .foregroundStyle(theme.accent.opacity(0.8))
                 )
                 .frame(width: 44, height: 44)
             Text(name)
                 .font(.ui(12, .medium))
-                .foregroundStyle(Theme.text)
+                .foregroundStyle(theme.text)
                 .lineLimit(1)
                 .frame(maxWidth: 110)
         }
@@ -98,10 +99,10 @@ struct FolderDropDialog: View {
             VStack(spacing: 3) {
                 Text(title)
                     .font(.ui(14, .semibold))
-                    .foregroundStyle(disabled ? Theme.textDim : Theme.text)
+                    .foregroundStyle(disabled ? theme.textDim : theme.text)
                 Text(subtitle)
                     .font(.ui(11))
-                    .foregroundStyle(Theme.textDim)
+                    .foregroundStyle(theme.textDim)
                     .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -110,11 +111,11 @@ struct FolderDropDialog: View {
             .frame(maxWidth: .infinity)
             .background(
                 RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .fill(Theme.raised.opacity(prominent ? 0.7 : 0.45))
+                    .fill(theme.raised.opacity(prominent ? 0.7 : 0.45))
             )
             .overlay(
                 RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .strokeBorder(prominent && !disabled ? Theme.accent.opacity(0.65) : Theme.line,
+                    .strokeBorder(prominent && !disabled ? theme.accent.opacity(0.65) : theme.line,
                                   lineWidth: 1)
             )
         }

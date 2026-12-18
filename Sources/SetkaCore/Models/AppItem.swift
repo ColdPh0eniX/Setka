@@ -18,13 +18,17 @@ public struct AppItem: Identifiable, Hashable, Codable, Sendable {
     /// Кастомная иконка (PNG) из манифеста DevApps.
     public var customIconPath: String?
     public var appID: String?
+    /// Presentation only. Never used to authorize a bundle or to launch it.
+    public var familyID: String?
     public var stage: String?
+    public var version: String?
 
     public var url: URL { URL(fileURLWithPath: path) }
 
     public init(path: String, name: String, bundleID: String?,
                 categoryUTI: String? = nil, categoryName: String? = nil,
-                isDev: Bool = false, customIconPath: String? = nil, appID: String? = nil, stage: String? = nil) {
+                isDev: Bool = false, customIconPath: String? = nil, appID: String? = nil,
+                stage: String? = nil, version: String? = nil, familyID: String? = nil) {
         self.path = path
         self.name = name
         self.bundleID = bundleID
@@ -33,6 +37,8 @@ public struct AppItem: Identifiable, Hashable, Codable, Sendable {
         self.isDev = isDev
         self.customIconPath = customIconPath
         self.appID = appID
+        self.familyID = familyID
         self.stage = stage
+        self.version = version
     }
 }

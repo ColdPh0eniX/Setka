@@ -1,136 +1,275 @@
+import Combine
 import SwiftUI
 import SetkaCore
 
-/// Менеджер страниц: порядок, имена, выбор главной.
-struct PageManagerView: View {
-    @ObservedObject private var state = AppState.shared
+/// The panel owns navigation while it is visible. Never activate a selection on the grid behind it.
+@MainActor
+enum PageManagerInput {
+    enum Command: Equatable {
+        case turn(Int)
+        case open
+        case close
+    }
 
-    var body: some View {
-        VStack(spacing: 16) {
-            Text("Страницы")
-                .font(.display(20, .semibold))
-                .foregroundStyle(Theme.text)
+    fileprivate static let commands = PassthroughSubject<Command, Never>()
 
-            VStack(spacing: 6) {
-                ForEach(state.layout.pages.indices, id: \.self) { index in
-                    PageRow(index: index)
-                }
-            }
+    static func turn(by step: Int) {
+        commands.send(.turn(step.signum()))
+    }
 
-            Text("Главная страница (★) открывается при показе Сетки")
-                .font(.ui(11))
-                .foregroundStyle(Theme.textDim)
+    static func handleKey(_ event: NSEvent, editing: Bool) -> Bool {
+        guard let command = command(for: event.keyCode, flags: event.modifierFlags, editing: editing)
+        else { return false }
+        commands.send(command)
+        return true
+    }
 
-            Button("Закрыть") { state.showPageManager = false }
-                .buttonStyle(.plain)
-                .font(.ui(12.5))
-                .foregroundStyle(Theme.textDim)
+    nonisolated static func command(for key: UInt16, flags: NSEvent.ModifierFlags, editing: Bool) -> Command? {
+        guard !editing, flags.isDisjoint(with: [.command, .control]) else { return nil }
+        switch key {
+        case 53: return .close
+        case 36, 76: return .open
+        case 123, 116: return .turn(-1)
+        case 124, 121: return .turn(1)
+        default: return nil
         }
-        .padding(24)
-        .frame(width: 460)
-        .background(
-            RoundedRectangle(cornerRadius: 22, style: .continuous)
-                .fill(Theme.surface.opacity(0.96))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 22, style: .continuous)
-                .strokeBorder(
-                    LinearGradient(colors: [Theme.accent.opacity(0.45), Theme.line],
-                                   startPoint: .top, endPoint: .bottom),
-                    lineWidth: 1)
-        )
-        .shadow(color: .black.opacity(0.4), radius: 36, y: 10)
     }
 }
 
-private struct PageRow: View {
-    let index: Int
-
+struct PageManagerView: View {
     @ObservedObject private var state = AppState.shared
-    @State private var draftName = ""
+    @Environment(\.setkaPalette) private var theme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var selection: Int?
+    @State private var editing: Int?
+    @State private var draft = ""
     @FocusState private var nameFocused: Bool
+    @GestureState private var translation: CGFloat = 0
 
-    private var page: Page? {
-        state.layout.pages.indices.contains(index) ? state.layout.pages[index] : nil
+    private var pages: [Page] { state.layout.pages }
+    private var animation: Animation? {
+        reduceMotion || state.settings.reduceMotion ? nil : .easeInOut(duration: 0.2)
     }
 
-    private var isHome: Bool { state.settings.homePage == index }
-    private var isCurrent: Bool { state.currentPage == index }
-
     var body: some View {
-        if let page {
-            HStack(spacing: 10) {
-                Text("\(index + 1)")
-                    .font(.ui(13, .semibold))
-                    .foregroundStyle(isCurrent ? Theme.accent : Theme.textDim)
-                    .frame(width: 22)
-
-                TextField("Без имени", text: $draftName)
-                    .textFieldStyle(.plain)
-                    .font(.ui(13))
-                    .foregroundStyle(Theme.text)
-                    .focused($nameFocused)
-                    .onSubmit { state.renamePage(index, to: draftName); nameFocused = false; state.textEditingIsActive = false }
-                    .onExitCommand { nameFocused = false; state.textEditingIsActive = false }
-                    .onDisappear { if nameFocused { state.textEditingIsActive = false } }
-                    .onChange(of: nameFocused) {
-                        state.textEditingIsActive = nameFocused
-                        if !nameFocused { state.renamePage(index, to: draftName) }
+        GeometryReader { proxy in
+            let strip = PageStrip(count: pages.count, selected: selection ?? state.currentPage,
+                                  viewport: proxy.size)
+            VStack(spacing: 18) {
+                HStack(spacing: 12) {
+                    Text("Страницы").font(.display(21, .semibold)).foregroundStyle(theme.text)
+                    if !pages.isEmpty {
+                        Text("\(strip.selected + 1) из \(strip.count)")
+                            .font(.ui(13)).monospacedDigit().foregroundStyle(theme.textDim)
                     }
-                    .onAppear { draftName = page.name ?? "" }
-
-                Text(page.nodes.isEmpty ? "пусто" : "\(page.nodes.count) эл.")
-                    .font(.ui(11))
-                    .foregroundStyle(Theme.textDim)
-                    .frame(width: 46, alignment: .trailing)
-
-                arrowButton("chevron.up", disabled: index == 0) {
-                    state.movePage(from: index, to: index - 1)
+                    Spacer()
+                    iconButton("xmark", label: "Закрыть страницы") { close() }
                 }
-                arrowButton("chevron.down",
-                            disabled: index == state.layout.pages.count - 1) {
-                    state.movePage(from: index, to: index + 1)
+                if pages.isEmpty {
+                    Text("Пока нет страниц").font(.ui(14)).foregroundStyle(theme.textDim)
+                } else {
+                    screens(strip)
+                    controls(strip)
                 }
-
-                Button {
-                    state.setHomePage(index)
-                } label: {
-                    Image(systemName: isHome ? "star.fill" : "star")
-                        .font(.system(size: 13))
-                        .foregroundStyle(isHome ? Theme.accent : Theme.textDim)
-                }
-                .buttonStyle(.plain)
-                .help("Сделать главной")
             }
-            .padding(.vertical, 7)
-            .padding(.horizontal, 12)
-            .background(
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .fill(Theme.raised.opacity(isCurrent ? 0.55 : 0.3))
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .strokeBorder(isCurrent ? Theme.accent.opacity(0.4) : Theme.line,
-                                  lineWidth: 1)
-            )
-            .contentShape(Rectangle())
-            .onTapGesture(count: 2) {
-                state.goToPage(index)
-                state.showPageManager = false
+            .frame(width: strip.width)
+            .padding(22)
+            .background(theme.panel, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous)
+                .strokeBorder(theme.border, lineWidth: 1))
+            .shadow(color: .black.opacity(0.35), radius: 32, y: 12)
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel("Страницы")
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .onReceive(PageManagerInput.commands) { command in
+                guard state.showPageManager, editing == nil else { return }
+                switch command {
+                case .turn(let step): turn(step, strip)
+                case .open: open(strip.selected)
+                case .close: close()
+                }
+            }
+            .onChange(of: pages.count) {
+                if let editing, !pages.indices.contains(editing) { finishEditing(save: false) }
+                selection = strip.selected
+            }
+        }
+        .onDisappear { finishEditing() }
+    }
+
+    private func screens(_ strip: PageStrip) -> some View {
+        let pages = self.pages
+        return ZStack {
+            ForEach(strip.visible, id: \.self) { index in
+                let selected = index == strip.selected
+                let frame = RoundedRectangle(cornerRadius: 16, style: .continuous)
+                let page = pages[index]
+                PageMiniature(plan: PageMiniaturePlan(page: page, settings: state.settings,
+                                                      revision: state.iconRevision),
+                              settings: state.settings, apps: state.appsByPath)
+                    .frame(width: strip.screen.width, height: strip.screen.height)
+                    .background(LinearGradient(colors: [theme.background, theme.raised.opacity(0.65)],
+                                               startPoint: .topLeading, endPoint: .bottomTrailing))
+                    .clipShape(frame)
+                    .overlay(frame.strokeBorder(selected ? theme.accent : theme.border,
+                                                lineWidth: selected ? 2 : 1))
+                    .contentShape(frame)
+                    .scaleEffect(selected ? 1 : 0.94)
+                    .opacity(selected ? 1 : 0.62)
+                    .offset(x: strip.offset(of: index) + (selected ? translation : 0))
+                    .zIndex(selected ? 1 : 0)
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(pageLabel(index, page: page))
+                    .accessibilityValue("Количество значков \(page.nodes.count)")
+                    .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
+                    .accessibilityAction { open(index) }
+                    .help(selected ? "Нажми, чтобы открыть. Перетащи на соседний экран, чтобы поменять порядок." : "Открыть страницу")
+                    .onTapGesture { open(index) }
+                    .gesture(reorderGesture(strip, enabled: selected))
+            }
+        }
+        .frame(width: strip.width, height: strip.screen.height)
+        .clipped()
+        .contentShape(Rectangle())
+        .animation(animation, value: strip.selected)
+        .overlay {
+            if strip.count > 1 {
+                HStack {
+                    iconButton("chevron.left", label: "Предыдущая страница",
+                               disabled: strip.neighbor(-1) == nil) { turn(-1, strip) }
+                    Spacer()
+                    iconButton("chevron.right", label: "Следующая страница",
+                               disabled: strip.neighbor(1) == nil) { turn(1, strip) }
+                }
+                .padding(.horizontal, 12)
             }
         }
     }
 
-    private func arrowButton(_ symbol: String, disabled: Bool,
-                             action: @escaping () -> Void) -> some View {
+    private func controls(_ strip: PageStrip) -> some View {
+        let index = strip.selected
+        let home = state.settings.homePage == index
+        let page = pages[index]
+        return HStack(spacing: 8) {
+            iconButton(home ? "star.fill" : "star", label: home ? "Главная страница" : "Сделать главной",
+                       highlighted: home) {
+                finishEditing()
+                if !home { state.setHomePage(index) }
+            }
+            if editing == index {
+                TextField("Название страницы", text: $draft)
+                    .textFieldStyle(.plain)
+                    .font(.ui(14, .medium))
+                    .foregroundStyle(theme.text)
+                    .tint(theme.accent)
+                    .focused($nameFocused)
+                    .onSubmit { finishEditing() }
+                    .onExitCommand { finishEditing(save: false) }
+                    .onAppear { nameFocused = true }
+                    .onChange(of: nameFocused) { if !nameFocused { finishEditing() } }
+                iconButton("checkmark", label: "Сохранить название") { finishEditing() }
+            } else {
+                Button {
+                    draft = page.name ?? ""
+                    editing = index
+                    state.textEditingIsActive = true
+                } label: {
+                    HStack(spacing: 8) {
+                        Text(page.name ?? "Страница \(index + 1)")
+                            .font(.ui(14, .medium)).foregroundStyle(theme.text)
+                            .lineLimit(1).truncationMode(.tail)
+                        Image(systemName: "pencil").foregroundStyle(theme.textDim)
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help("Переименовать страницу")
+                .accessibilityLabel("Переименовать страницу \(index + 1)")
+                .accessibilityValue(page.name ?? "Без названия")
+                Spacer(minLength: 4)
+                if strip.width > 450 {
+                    Text("\(page.nodes.count) эл.").font(.ui(12)).foregroundStyle(theme.textDim)
+                }
+                if strip.count > 1 {
+                    iconButton("arrow.left", label: "Переместить страницу влево",
+                               disabled: strip.neighbor(-1) == nil) { move(strip, to: index - 1) }
+                    iconButton("arrow.right", label: "Переместить страницу вправо",
+                               disabled: strip.neighbor(1) == nil) { move(strip, to: index + 1) }
+                }
+            }
+        }
+        .frame(height: 32)
+    }
+
+    private func iconButton(_ symbol: String, label: String, disabled: Bool = false,
+                            highlighted: Bool = false, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: symbol)
-                .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(disabled ? Theme.textDim.opacity(0.4) : Theme.textDim)
-                .frame(width: 22, height: 22)
-                .background(Circle().fill(Theme.raised.opacity(0.6)))
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(highlighted ? theme.champagne : theme.text)
+                .frame(width: 32, height: 32)
+                .background(theme.raised, in: Circle())
+                .contentShape(Circle())
         }
         .buttonStyle(.plain)
         .disabled(disabled)
+        .opacity(disabled ? 0.32 : 1)
+        .accessibilityLabel(label)
+        .help(label)
+    }
+
+    private func pageLabel(_ index: Int, page: Page) -> String {
+        var label = "Открыть страницу \(index + 1)"
+        if let name = page.name { label += ", \(name)" }
+        if state.settings.homePage == index { label += ", главная" }
+        return label
+    }
+
+    private func finishEditing(save: Bool = true) {
+        guard let index = editing else { return }
+        editing = nil
+        nameFocused = false
+        state.textEditingIsActive = false
+        if save, pages.indices.contains(index), draft != (pages[index].name ?? "") {
+            state.renamePage(index, to: draft)
+        }
+    }
+
+    private func close() {
+        finishEditing()
+        state.showPageManager = false
+    }
+
+    private func open(_ index: Int) {
+        guard pages.indices.contains(index) else { return }
+        finishEditing()
+        state.searchQuery = ""
+        state.goToPage(index)
+        state.showPageManager = false
+    }
+
+    private func turn(_ step: Int, _ strip: PageStrip) {
+        guard let next = strip.neighbor(step) else { return }
+        finishEditing()
+        selection = next
+    }
+
+    private func move(_ strip: PageStrip, to target: Int) {
+        guard pages.indices.contains(target), pages.indices.contains(strip.selected) else { return }
+        finishEditing()
+        if state.movePage(from: strip.selected, to: target) { selection = target }
+    }
+
+    private func reorderGesture(_ strip: PageStrip, enabled: Bool) -> some Gesture {
+        DragGesture(minimumDistance: 10, coordinateSpace: .global)
+            .updating($translation) { value, offset, _ in
+                let x = value.translation.width
+                guard enabled, abs(x) > abs(value.translation.height),
+                      strip.neighbor(x > 0 ? 1 : -1) != nil else { return }
+                offset = min(max(x, -strip.screen.width * 0.42), strip.screen.width * 0.42)
+            }
+            .onEnded { value in
+                if enabled, let target = strip.dropTarget(value.translation) { move(strip, to: target) }
+            }
     }
 }

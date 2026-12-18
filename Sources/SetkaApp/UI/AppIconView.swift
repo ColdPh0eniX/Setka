@@ -3,6 +3,7 @@ import SetkaCore
 
 /// Иконка приложения с подписью: hover, выделение, запуск, перетаскивание.
 struct AppIconView: View {
+    @Environment(\.setkaPalette) private var theme
     let item: AppItem
     let cellSize: CGSize
     let selected: Bool
@@ -38,7 +39,7 @@ struct AppIconView: View {
                         .frame(width: iconSide, height: iconSide)
                 } else {
                     RoundedRectangle(cornerRadius: iconSide * 0.22, style: .continuous)
-                        .fill(Theme.raised.opacity(0.6))
+                        .fill(theme.raised.opacity(0.6))
                         .frame(width: iconSide, height: iconSide)
                 }
             }
@@ -46,9 +47,9 @@ struct AppIconView: View {
             .overlay(alignment: .topTrailing) {
                 if item.isDev {
                     Circle()
-                        .fill(Theme.accent)
+                        .fill(theme.accent)
                         .frame(width: 7, height: 7)
-                        .overlay(Circle().strokeBorder(Theme.background, lineWidth: 1.5))
+                        .overlay(Circle().strokeBorder(theme.background, lineWidth: 1.5))
                         .offset(x: 3, y: -3)
                 }
             }
@@ -60,18 +61,18 @@ struct AppIconView: View {
             )
             .overlay(
                 RoundedRectangle(cornerRadius: iconSide * 0.26, style: .continuous)
-                    .strokeBorder(selected ? Theme.accent : .clear, lineWidth: 1.5)
+                    .strokeBorder(selected ? theme.accent : .clear, lineWidth: 1.5)
             )
             // Цель растёт при наведении (1.12) и сильнее после паузы (1.2) — как в iOS.
-            .scaleEffect(hovering && !drag.isDragging ? 1.06
+            .scaleEffect(hovering && !drag.isDragging && !state.settings.reduceMotion ? 1.06
                          : (isGroupCandidate ? 1.2 : (isPendingCandidate ? 1.12 : 1.0)))
-            .animation(.spring(duration: 0.18), value: hovering)
-            .animation(.spring(duration: 0.16), value: isPendingCandidate)
-            .animation(.spring(duration: 0.16), value: isGroupCandidate)
+            .animation(state.settings.reduceMotion ? nil : .spring(duration: 0.18), value: hovering)
+            .animation(state.settings.reduceMotion ? nil : .spring(duration: 0.16), value: isPendingCandidate)
+            .animation(state.settings.reduceMotion ? nil : .spring(duration: 0.16), value: isGroupCandidate)
 
             Text(item.name)
                 .font(.ui(12.5, .medium))
-                .foregroundStyle(Theme.text)
+                .foregroundStyle(theme.text)
                 .lineLimit(1)
                 .truncationMode(.tail)
         }

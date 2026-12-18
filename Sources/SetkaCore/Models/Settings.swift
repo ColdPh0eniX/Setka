@@ -33,6 +33,12 @@ public struct Settings: Codable, Equatable, Sendable {
         }
     }
 
+    public enum Appearance: String, Codable, CaseIterable, Sendable {
+        case graphite, orchestra
+    }
+
+    public var appearance: Appearance
+    public var workshopIconSize: Double
     public var columns: Int
     public var rows: Int
     /// Размер иконки в пунктах.
@@ -58,7 +64,10 @@ public struct Settings: Codable, Equatable, Sendable {
     public init(columns: Int = 7, rows: Int = 5, iconSize: Double = 96,
                 background: Background = .gradient, reduceMotion: Bool = false,
                 showMenuBarIcon: Bool = false, groupMiniGrid: Int = 3,
-                edgeFlipDelay: Double = 1.0, homePage: Int = 0, showWorkshop: Bool = true) {
+                edgeFlipDelay: Double = 1.0, homePage: Int = 0, showWorkshop: Bool = true,
+                workshopIconSize: Double = 56, appearance: Appearance = .graphite) {
+        self.workshopIconSize = workshopIconSize
+        self.appearance = appearance
         self.columns = columns
         self.rows = rows
         self.iconSize = iconSize
@@ -77,12 +86,16 @@ public struct Settings: Codable, Equatable, Sendable {
     // файл со старым ключом разбирается без ошибки и ничего не сбрасывает.
     private enum CodingKeys: String, CodingKey {
         case columns, rows, iconSize, background, reduceMotion, showMenuBarIcon,
-             groupMiniGrid, edgeFlipDelay, homePage, showWorkshop
+             groupMiniGrid, edgeFlipDelay, homePage, showWorkshop, appearance, workshopIconSize
     }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         let defaults = Settings()
+        appearance = try c.decodeIfPresent(String.self, forKey: .appearance)
+            .flatMap(Appearance.init(rawValue:)) ?? defaults.appearance
+        workshopIconSize = try c.decodeIfPresent(Double.self, forKey: .workshopIconSize)
+            ?? defaults.workshopIconSize
         columns = try c.decodeIfPresent(Int.self, forKey: .columns) ?? defaults.columns
         rows = try c.decodeIfPresent(Int.self, forKey: .rows) ?? defaults.rows
         iconSize = try c.decodeIfPresent(Double.self, forKey: .iconSize) ?? defaults.iconSize
@@ -93,6 +106,26 @@ public struct Settings: Codable, Equatable, Sendable {
         groupMiniGrid = try c.decodeIfPresent(Int.self, forKey: .groupMiniGrid) ?? defaults.groupMiniGrid
         edgeFlipDelay = try c.decodeIfPresent(Double.self, forKey: .edgeFlipDelay) ?? defaults.edgeFlipDelay
         homePage = try c.decodeIfPresent(Int.self, forKey: .homePage) ?? defaults.homePage
+    }
+
+    /// Omit the new defaults so a build 9 snapshot retains its exact state hash for undo.
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(columns, forKey: .columns)
+        try c.encode(rows, forKey: .rows)
+        try c.encode(iconSize, forKey: .iconSize)
+        try c.encode(background, forKey: .background)
+        try c.encode(reduceMotion, forKey: .reduceMotion)
+        try c.encode(showMenuBarIcon, forKey: .showMenuBarIcon)
+        try c.encode(groupMiniGrid, forKey: .groupMiniGrid)
+        try c.encode(edgeFlipDelay, forKey: .edgeFlipDelay)
+        try c.encode(homePage, forKey: .homePage)
+        try c.encode(showWorkshop, forKey: .showWorkshop)
+        let defaults = Settings()
+        if appearance != defaults.appearance { try c.encode(appearance, forKey: .appearance) }
+        if workshopIconSize != defaults.workshopIconSize {
+            try c.encode(workshopIconSize, forKey: .workshopIconSize)
+        }
     }
 
     /// Есть ли в сыром содержимом settings.json ключ `controlMode`.
@@ -114,6 +147,7 @@ public struct Settings: Codable, Equatable, Sendable {
         s.columns = min(max(s.columns, 3), 12)
         s.rows = min(max(s.rows, 2), 10)
         s.iconSize = min(max(s.iconSize, 48), 192)
+        s.workshopIconSize = min(max(s.workshopIconSize, 32), 96)
         s.groupMiniGrid = min(max(s.groupMiniGrid, 2), 3)
         s.edgeFlipDelay = min(max(s.edgeFlipDelay, 0.3), 3.0)
         s.homePage = max(s.homePage, 0)

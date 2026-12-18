@@ -1,23 +1,31 @@
 import SwiftUI
 
-/// Точки-пагинация: текущая страница — шампань, клик — переход.
 struct PageDotsView: View {
-    @ObservedObject private var state = AppState.shared
+    @Environment(\.setkaPalette) private var theme
+    let count: Int
+    let page: Int
+    let reduceMotion: Bool
+    let choose: (Int) -> Void
 
     var body: some View {
-        HStack(spacing: 10) {
-            ForEach(0 ..< max(state.pages.count, 1), id: \.self) { index in
-                Circle()
-                    .fill(index == state.currentPage
-                          ? Theme.accent
-                          : Theme.textDim.opacity(0.4))
-                    .frame(width: 7, height: 7)
-                    .contentShape(Circle().scale(2.5))
-                    .onTapGesture { state.goToPage(index) }
+        HStack(spacing: 0) {
+            ForEach(0 ..< count, id: \.self) { index in
+                Button { choose(index) } label: {
+                    Circle()
+                        .fill(index == page ? theme.accent : theme.textDim.opacity(0.45))
+                        .frame(width: 7, height: 7)
+                        .frame(width: 20, height: 20)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Страница \(index + 1) из \(count)")
+                .accessibilityAddTraits(index == page ? .isSelected : [])
             }
         }
         .frame(height: 20)
-        .animation(.easeOut(duration: 0.15), value: state.currentPage)
-        .opacity(state.pages.count > 1 ? 1 : 0)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: page)
+        .opacity(count > 1 ? 1 : 0)
+        .allowsHitTesting(count > 1)
+        .accessibilityHidden(count <= 1)
     }
 }

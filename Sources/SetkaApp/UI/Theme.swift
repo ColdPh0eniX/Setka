@@ -1,25 +1,35 @@
 import SwiftUI
+import SetkaCore
 
-/// Палитра Lana Orchestra (источник истины — Палитра_Lana-Orchestra_v1.md).
-enum Theme {
-    /// Фон · графит стальной #15181B
-    static let background = Color(red: 0x15 / 255, green: 0x18 / 255, blue: 0x1B / 255)
-    /// Поверхность · графит #1B1D1F
-    static let surface = Color(red: 0x1B / 255, green: 0x1D / 255, blue: 0x1F / 255)
-    /// Приподнятая поверхность #24272A
-    static let raised = Color(red: 0x24 / 255, green: 0x27 / 255, blue: 0x2A / 255)
-    /// Линия / граница #2F3337
-    static let line = Color(red: 0x2F / 255, green: 0x33 / 255, blue: 0x37 / 255)
-    /// Текст основной · off-white #F2F1EE
-    static let text = Color(red: 0xF2 / 255, green: 0xF1 / 255, blue: 0xEE / 255)
-    /// Текст второстепенный #A8A6A0
-    static let textDim = Color(red: 0xA8 / 255, green: 0xA6 / 255, blue: 0xA0 / 255)
-    /// Акцент · шампань #D8C292 — только линии и тонкие акценты, не заливка.
-    static let accent = Color(red: 0xD8 / 255, green: 0xC2 / 255, blue: 0x92 / 255)
-    /// Акцент глубже #B89A5A — ховер/нажатие.
-    static let accentDeep = Color(red: 0xB8 / 255, green: 0x9A / 255, blue: 0x5A / 255)
-    /// Светлая ступень акцента #E3D2A8
-    static let accentLight = Color(red: 0xE3 / 255, green: 0xD2 / 255, blue: 0xA8 / 255)
+struct Theme: Equatable, Sendable {
+    let background, surface, raised, line, text, textDim, accent, accentDeep, accentLight, champagne, glow: Color
+    var panel: Color { surface }
+    var border: Color { line }
+
+    static let graphite = Theme(
+        background: rgb(0x15181B), surface: rgb(0x1B1D1F), raised: rgb(0x24272A), line: rgb(0x2F3337),
+        text: rgb(0xF2F1EE), textDim: rgb(0xA8A6A0), accent: rgb(0xD8C292), accentDeep: rgb(0xB89A5A),
+        accentLight: rgb(0xE3D2A8), champagne: rgb(0xD8C292), glow: rgb(0x2E2A22))
+    static let orchestra = Theme(
+        background: rgb(0x0E0E11), surface: rgb(0x1B1A21), raised: rgb(0x29272F), line: rgb(0x403B49),
+        text: rgb(0xF9F7F3), textDim: rgb(0xCEC9D3), accent: rgb(0xCFA9FA), accentDeep: rgb(0xAC87D6),
+        accentLight: rgb(0xE7D4FF), champagne: rgb(0xE2C48F), glow: rgb(0x292237))
+
+    static func palette(for appearance: AppSettings.Appearance) -> Theme {
+        switch appearance {
+        case .graphite: .graphite
+        case .orchestra: .orchestra
+        }
+    }
+
+    private static func rgb(_ hex: UInt32) -> Color {
+        Color(.sRGB, red: Double(hex >> 16) / 255, green: Double((hex >> 8) & 255) / 255,
+              blue: Double(hex & 255) / 255)
+    }
+}
+
+extension EnvironmentValues {
+    @Entry var setkaPalette = Theme.graphite
 }
 
 // Типографика Lana Orchestra: Manrope — интерфейс, Spectral — дисплейные надписи.

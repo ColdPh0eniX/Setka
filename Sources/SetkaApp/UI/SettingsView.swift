@@ -3,11 +3,13 @@ import SetkaCore
 
 /// Встроенная панель настроек. Размеры сетки сохраняются по кнопке «Применить».
 struct SettingsView: View {
+    @Environment(\.setkaPalette) private var theme
     @ObservedObject var state: AppState
     let close: () -> Void
     let chooseBackgroundImage: () -> Void
     @State private var confirmRebuild: RebuildKind?
     @State private var saveFailed = false
+    @State private var detailed = false
 
     private enum RebuildKind {
         case alphabetical, categories
@@ -24,22 +26,42 @@ struct SettingsView: View {
         VStack(spacing: 0) {
             header
             Divider()
-            settingsForm
-            Divider()
-            footer
+            if detailed {
+                detailedForm
+                    .task(id: state.journalRevision) { await state.loadReceipts() }
+            } else {
+                settingsForm
+            }
+            if state.hasGridSettingsChanges || state.persistenceError != nil || saveFailed {
+                Divider()
+                footer
+            }
         }
         .environment(\.colorScheme, .dark)
-        .background(Theme.surface)
-        // Квитанция перечитывается при появлении записи в журнале.
-        .task(id: state.journalRevision) { await state.loadReceipts() }
+        .foregroundStyle(theme.text)
+        .background(theme.panel)
+        .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous)
+            .strokeBorder(theme.border, lineWidth: 1).allowsHitTesting(false))
+        .shadow(color: .black.opacity(0.35), radius: 16, y: 6)
     }
 
     private var header: some View {
-        HStack {
-            Text("Настройки")
-                .font(.title3.weight(.semibold))
-                .accessibilityAddTraits(.isHeader)
-            Spacer()
+        HStack(spacing: 10) {
+            Picker("Настройки", selection: $detailed) {
+                Text("Основные").tag(false)
+                Text("Подробнее").tag(true)
+            }
+            .labelsHidden()
+            .pickerStyle(.segmented)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .onChange(of: detailed) { confirmRebuild = nil }
+            Spacer(minLength: 0)
+            if state.settingsFileMentionsControlMode {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .foregroundStyle(.orange)
+                    .help("В разделе «Подробнее» есть предупреждение о правах управления")
+            }
             Button(action: close) {
                 Image(systemName: "xmark")
                     .font(.system(size: 12, weight: .semibold))
@@ -51,7 +73,7 @@ struct SettingsView: View {
             .help("Закрыть настройки")
         }
         .padding(.horizontal, 16)
-        .padding(.vertical, 8)
+        .padding(.vertical, 14)
     }
 
     private var footer: some View {
@@ -63,16 +85,26 @@ struct SettingsView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
             HStack {
+                Text("Размеры")
+                    .font(.ui(12, .medium))
+                    .foregroundStyle(theme.textDim)
                 Spacer()
-                Button("Сбросить") {
+                Button("Отменить") {
                     state.resetGridSettingsPreview()
                     saveFailed = false
                 }
                 .help("Вернуть сохранённые размеры сетки")
-                Button("Применить") {
+                Button {
                     saveFailed = !state.applyGridSettingsPreview()
+                } label: {
+                    Text("Применить")
+                        .font(.ui(12, .semibold))
+                        .foregroundStyle(theme.background)
+                        .padding(.horizontal, 12).frame(height: 27)
+                        .background(theme.accent, in: RoundedRectangle(cornerRadius: 8))
+                        .contentShape(Rectangle())
                 }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(.plain)
             }
             .disabled(!state.hasGridSettingsChanges)
         }
@@ -82,32 +114,13 @@ struct SettingsView: View {
 
     private var settingsForm: some View {
         Form {
-            Section("Сетка") {
-                Stepper("Колонок: \(gridDraft.columns)",
-                        value: previewBinding(\.columns), in: 3 ... 12)
-                Stepper("Строк: \(gridDraft.rows)",
-                        value: previewBinding(\.rows), in: 2 ... 10)
-                VStack(alignment: .leading) {
-                    Text("Размер иконок: \(Int(gridDraft.iconSize)) пт")
-                        .accessibilityHidden(true)
-                    Slider(value: previewBinding(\.iconSize), in: 48 ... 192, step: 4)
-                        .accessibilityLabel("Размер иконок")
-                        .accessibilityValue("\(Int(gridDraft.iconSize)) пт")
+            Section("Оформление") {
+                HStack(spacing: 10) {
+                    themeButton(.graphite, label: "Графит")
+                    themeButton(.orchestra, label: "Лана Оркестра")
                 }
-                Picker("Мини-иконки в папке", selection: binding(\.groupMiniGrid)) {
-                    Text("2 × 2").tag(2)
-                    Text("3 × 3").tag(3)
-                }
-                VStack(alignment: .leading) {
-                    Text(String(format: "Перелистывание у края при переносе: %.1f с",
-                                state.settings.edgeFlipDelay))
-                    Slider(value: binding(\.edgeFlipDelay), in: 0.3 ... 3.0, step: 0.1)
-                }
-            }
-
-            Section("Фон") {
-                Picker("Тип фона", selection: backgroundKindBinding) {
-                    Text("Живой градиент").tag(BackgroundKind.gradient)
+                Picker("Фон", selection: backgroundKindBinding) {
+                    Text("Градиент").tag(BackgroundKind.gradient)
                     Text("Изображение").tag(BackgroundKind.image)
                 }
                 if case .image(let path) = state.settings.background {
@@ -115,19 +128,94 @@ struct SettingsView: View {
                         Text((path as NSString).lastPathComponent)
                             .lineLimit(1)
                             .truncationMode(.middle)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(theme.textDim)
                         Spacer()
                         Button("Выбрать…", action: chooseBackgroundImage)
                     }
                 }
-                Toggle("Отключить анимации", isOn: binding(\.reduceMotion))
+            }
+
+            Section("Сетка") {
+                Stepper("Столбцы  \(gridDraft.columns)", value: previewBinding(\.columns), in: 3 ... 12)
+                Stepper("Строки  \(gridDraft.rows)", value: previewBinding(\.rows), in: 2 ... 10)
+                sizeControl("Значки сетки", value: previewBinding(\.iconSize), limits: 48 ... 192)
+            }
+
+            Section {
+                Toggle("Показывать полку", isOn: binding(\.showWorkshop))
+                    .help("Приложения мастерской остаются на полке, даже когда она скрыта")
+                if state.settings.showWorkshop {
+                    sizeControl("Значки полки", value: previewBinding(\.workshopIconSize), limits: 32 ... 96)
+                }
             }
 
             BetaUpdateSection()
+        }
+        .formStyle(.grouped)
+        .scrollContentBackground(.hidden)
+    }
 
+    private func themeButton(_ appearance: AppSettings.Appearance, label: String) -> some View {
+        let sample = Theme.palette(for: appearance)
+        let selected = state.settings.appearance == appearance
+        return Button {
+            binding(\.appearance).wrappedValue = appearance
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: selected ? "checkmark.circle.fill" : "circle.fill")
+                    .foregroundStyle(sample.accent)
+                Text(label)
+                    .font(.ui(12, .semibold))
+                    .foregroundStyle(sample.text)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
+            }
+            .padding(.horizontal, 4)
+            .frame(maxWidth: .infinity, minHeight: 40)
+            .background(LinearGradient(colors: [sample.background, sample.glow],
+                                       startPoint: .topLeading, endPoint: .bottomTrailing),
+                        in: RoundedRectangle(cornerRadius: 10))
+            .overlay(RoundedRectangle(cornerRadius: 10)
+                .strokeBorder(selected ? sample.accent : sample.border, lineWidth: selected ? 1.5 : 1))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Тема \(label)")
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    private func sizeControl(_ name: String, value: Binding<Double>,
+                             limits: ClosedRange<Double>) -> some View {
+        VStack(spacing: 2) {
+            HStack {
+                Text(name)
+                Spacer()
+                Text("\(Int(value.wrappedValue)) пт")
+                    .monospacedDigit()
+                    .foregroundStyle(theme.textDim)
+            }
+            .accessibilityHidden(true)
+            Slider(value: value, in: limits, step: 4)
+                .labelsHidden()
+                .accessibilityLabel(name)
+                .accessibilityValue("\(Int(value.wrappedValue)) пт")
+        }
+    }
+
+    private var detailedForm: some View {
+        Form {
             Section("Поведение") {
-                Toggle("Иконка в меню-баре", isOn: binding(\.showMenuBarIcon))
-                Toggle("Показывать полку мастерской", isOn: binding(\.showWorkshop))
+                Toggle("Уменьшить движение", isOn: binding(\.reduceMotion))
+                Toggle("Значок в строке меню", isOn: binding(\.showMenuBarIcon))
+                Picker("Мини-иконки в папке", selection: binding(\.groupMiniGrid)) {
+                    Text("2 × 2").tag(2)
+                    Text("3 × 3").tag(3)
+                }
+                VStack(alignment: .leading) {
+                    Text(String(format: "Задержка у края при переносе  %.1f с",
+                                state.settings.edgeFlipDelay))
+                    Slider(value: binding(\.edgeFlipDelay), in: 0.3 ... 3.0, step: 0.1)
+                }
             }
 
             // Единственное место, где режим 2 включается и выключается.
@@ -138,7 +226,7 @@ struct SettingsView: View {
                 Text(state.controlMode
                      ? "Изменяющие команды снаружи (пересканирование, перечтение "
                        + "настроек и раскладки) разрешены. В углу сетки виден признак."
-                     : "Сетка — обычный лаунчер: изменяющие команды снаружи "
+                     : "Команды изменения настроек и раскладки извне "
                        + "отклоняются. Показ и скрытие работают всегда.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
@@ -241,9 +329,9 @@ struct SettingsView: View {
                         if let reason = entry.reasonSelfReported {
                             // Приглушённо и с подписью: это самоотчёт модели,
                             // проверить его нечем. Показываем — но не как факт.
-                            Text("Модель объяснила так: «\(reason)»")
+                            Text("По словам модели, «\(reason)»")
                                 .font(.caption)
-                                .foregroundColor(Theme.textDim)
+                                .foregroundColor(theme.textDim)
                                 .fixedSize(horizontal: false, vertical: true)
                         }
                     }

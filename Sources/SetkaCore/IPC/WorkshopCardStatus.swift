@@ -8,6 +8,10 @@ public struct IPCWorkshopCardStatus: Codable, Sendable, Equatable {
     public let name: String?
     public let appID: String?
     public let stage: String?
+    public let version: String?
+    public let familyID: String?
+    /// Selection before the visibility switch. Never implies rendering or launch.
+    public let selectedForShelf: Bool?
 }
 
 public enum WorkshopCardQuery {
@@ -23,8 +27,12 @@ public enum WorkshopCardQuery {
     /// Exactly one caller-supplied key; no directory/manifest scan or enumeration.
     public static func lookup(path: String, in items: [AppItem], workshopEnabled: Bool) -> IPCWorkshopCardStatus {
         let item = items.first { $0.isDev && $0.path == path }
+        let selected = item.map { card in
+            WorkshopPresentation.visible(items.filter(\.isDev)).contains { $0.path == card.path }
+        }
         return IPCWorkshopCardStatus(path: path, loaded: item != nil, workshopEnabled: workshopEnabled,
-            name: item?.name, appID: item?.appID, stage: item?.stage)
+            name: item?.name, appID: item?.appID, stage: item?.stage, version: item?.version,
+            familyID: item?.familyID, selectedForShelf: selected)
     }
 }
 
