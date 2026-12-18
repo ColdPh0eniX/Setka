@@ -89,5 +89,10 @@ except Exception as error:
     sys.exit(1)
 finally:
     if not keep:
-        shutil.rmtree(workspace)
+        # Never descend into volumes mounted inside the test HOME.
+        if workspace.is_symlink() or os.path.ismount(workspace):
+            raise RuntimeError('Test workspace changed; cleanup stopped: ' + str(workspace))
+        subprocess.run(['/bin/rm', '-rfx', str(workspace)], check=True)
+        if os.path.lexists(workspace):
+            raise RuntimeError('Test workspace remains: ' + str(workspace))
 PY

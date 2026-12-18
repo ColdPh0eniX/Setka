@@ -17,6 +17,9 @@ jobs:
         with:
           persist-credentials: false
       - run: Support/run-tests.sh
+        env:
+          # Leave temporary HOME and any read-only volumes to the disposable VM.
+          SETKA_TEST_KEEP_WORKSPACE: ${{ runner.environment == 'github-hosted' && '1' || '0' }}
       - run: Support/build-app.sh
 
   beta:
