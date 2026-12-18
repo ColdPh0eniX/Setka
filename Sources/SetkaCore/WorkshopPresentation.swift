@@ -27,21 +27,32 @@ public enum WorkshopPresentation {
     public static func family(of item: AppItem) -> String {
         item.appID.map { "app:\($0)" } ?? "path:\(item.path)"
     }
+    /// Dictionary iteration order changes on a rescan. Keep equally named releases stable.
+    public static func orderedBefore(_ lhs: AppItem, _ rhs: AppItem) -> Bool {
+        let names = lhs.name.localizedStandardCompare(rhs.name)
+        if names != .orderedSame { return names == .orderedAscending }
+        let left = family(of: lhs), right = family(of: rhs)
+        if left != right { return left < right }
+        let l = priority(lhs.stage), r = priority(rhs.stage)
+        return l == r ? lhs.path < rhs.path : l < r
+    }
+
+    private static func priority(_ value: String?) -> Int {
+        switch value.flatMap(WorkshopStage.init(manifestValue:)) {
+        case .release: 0
+        case .rc: 1
+        case .beta: 2
+        case .alpha: 3
+        case .dev: 4
+        case nil: 5
+        }
+    }
+
     public static func visible(_ items: [AppItem], expanded: Bool, limit: Int = 3) -> [AppItem] {
         let unique = items.reduce(into: [AppItem]()) { result, item in
             if !result.contains(where: { $0.path == item.path }) { result.append(item) }
         }
         guard !expanded else { return unique }
-        func priority(_ value: String?) -> Int {
-            switch value.flatMap(WorkshopStage.init(manifestValue:)) {
-            case .release: 0
-            case .rc: 1
-            case .beta: 2
-            case .alpha: 3
-            case .dev: 4
-            case nil: 5
-            }
-        }
         let families = Dictionary(grouping: unique, by: family(of:))
         let selected = Set(families.values.flatMap { members in
             members.sorted { lhs, rhs in

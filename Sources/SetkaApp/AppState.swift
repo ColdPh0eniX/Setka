@@ -130,7 +130,7 @@ final class AppState: ObservableObject {
     var workshopApps: [AppItem] {
         appsByPath.values
             .filter(\.isDev)
-            .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+            .sorted(by: WorkshopPresentation.orderedBefore)
     }
 
     /// Read only: uses the last loaded shelf snapshot even when the shelf is hidden.
@@ -735,6 +735,13 @@ final class AppState: ObservableObject {
     // MARK: - Запуск
 
     func launch(_ item: AppItem) {
+        // A shelf item can outlive a removed binding or a replaced application.
+        if item.isDev && !DevApps.permitsWorkshopLaunch(at: item.url, appID: item.appID) {
+            if persistenceError == nil {
+                persistenceError = "Ярлык «\(item.name)» изменился. Проверь путь и разрешение мастерской."
+            }
+            return
+        }
         let config = NSWorkspace.OpenConfiguration()
         config.activates = true
         NSWorkspace.shared.openApplication(at: item.url, configuration: config)

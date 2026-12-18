@@ -23,6 +23,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         FontLoader.registerBundledFonts()
         NSApp.setActivationPolicy(.regular)
+        // Refresh the running tile after a package update at the same path.
+        NSApp.applicationIconImage = NSWorkspace.shared.icon(forFile: Bundle.main.bundlePath)
         // Без этого App Nap замораживает главную очередь скрытого оверлея,
         // и IPC-команды (setka show и др.) перестают отвечать.
         napActivity = ProcessInfo.processInfo.beginActivity(

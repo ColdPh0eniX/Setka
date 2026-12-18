@@ -1,10 +1,11 @@
+import Darwin
 import Foundation
 
 /// Манифест приложения в разработке: один JSON-файл в папке DevApps.
 public struct DevAppManifest: Codable, Sendable {
     /// Отображаемое имя (иначе — имя бандла).
     public var name: String?
-    /// Абсолютный путь к .app (обязательно внутри «мастерской», см. DevApps.developmentRoots).
+    /// Абсолютный путь к .app в обычном проекте или по отдельной привязке владельца.
     public var path: String
     /// Абсолютный путь к кастомной иконке (png), опционально.
     public var icon: String?
@@ -22,7 +23,7 @@ public struct DevAppManifest: Codable, Sendable {
 
 /// Причина отказа манифесту — закрытый список, свободный текст в него не подставляется.
 public enum DevAppRejectionReason: String, Codable, Sendable, Error {
-    /// `path` (после разрешения симлинков) лежит не внутри `<мастерская>/<проект>/…/*.app`.
+    /// Путь не допущен ни правилами проекта, ни привязкой к конкретному пакету.
     case pathOutsideWorkshop = "путь_вне_мастерской"
     /// `name` пустое после обрезки пробелов, длиннее 64 символов или содержит управляющие символы.
     case badName = "имя_негодное"
@@ -125,12 +126,13 @@ public enum DevApps {
                   fileName, reason.rawValue, detail)
         }
 
+        let bindings = directory.deletingLastPathComponent().appendingPathComponent("WorkshopBindings.json")
         for url in files
             .filter({ $0.pathExtension.lowercased() == "json" })
             .sorted(by: { $0.lastPathComponent < $1.lastPathComponent }) {
             let fileName = url.lastPathComponent
 
-            switch validate(file: url) {
+            switch validate(file: url, bindingsFile: bindings) {
             case .success(let manifest): accepted.append(manifest)
             case .failure(let reason): reject(fileName, reason, reason.rawValue)
             }
@@ -140,22 +142,48 @@ public enum DevApps {
         return accepted
     }
 
+    private static var bindingsFile: URL {
+        SetkaPaths.supportDirectory.appendingPathComponent("WorkshopBindings.json")
+    }
+
+    /// Check again at activation. A replaced bundle can invalidate a loaded card.
+    public static func permitsWorkshopLaunch(at url: URL, appID: String?) -> Bool {
+        guard url.isFileURL else { return false }
+        let manifest = DevAppManifest(path: url.path, appID: appID)
+        if case .success = validate(manifest: manifest) { return true }
+        return false
+    }
+
     /// Pure read-only validation; does not create directories, log or mutate rejected.
     public static func validate(file: URL) -> Result<DevAppManifest, DevAppRejectionReason> {
+        validate(file: file, bindingsFile: bindingsFile)
+    }
+
+    private static func validate(file: URL, bindingsFile: URL) -> Result<DevAppManifest, DevAppRejectionReason> {
         guard let data = try? Data(contentsOf: file),
               let manifest = try? JSONDecoder().decode(DevAppManifest.self, from: data) else {
             return .failure(.unreadable)
         }
-        return validate(manifest: manifest)
+        return validate(manifest: manifest, roots: developmentRoots, bindingsFile: bindingsFile)
     }
 
-    public static func validate(manifest input: DevAppManifest) -> Result<DevAppManifest, DevAppRejectionReason> {
+    public static func validate(manifest: DevAppManifest) -> Result<DevAppManifest, DevAppRejectionReason> {
+        validate(manifest: manifest, roots: developmentRoots, bindingsFile: bindingsFile)
+    }
+
+    static func validate(manifest input: DevAppManifest, roots: [URL], bindingsFile: URL)
+        -> Result<DevAppManifest, DevAppRejectionReason> {
         var manifest = input
-        guard (manifest.path as NSString).isAbsolutePath,
-              let project = workshopProjectDirectory(for: URL(fileURLWithPath: manifest.path)) else {
+        guard (manifest.path as NSString).isAbsolutePath else { return .failure(.pathOutsideWorkshop) }
+        let url = URL(fileURLWithPath: manifest.path)
+        // Do not let a symlink at a bound path become an ordinary project on replacement.
+        let components = url.pathComponents
+        let inRoot = roots.contains { components.starts(with: $0.pathComponents) }
+        let project = inRoot ? workshopProjectDirectory(for: url, roots: roots) : nil
+        guard project != nil || permitsBinding(path: manifest.path, appID: manifest.appID, file: bindingsFile) else {
             return .failure(.pathOutsideWorkshop)
         }
-        guard FileManager.default.fileExists(atPath: URL(fileURLWithPath: manifest.path).resolvingSymlinksInPath().path) else {
+        guard FileManager.default.fileExists(atPath: url.resolvingSymlinksInPath().path) else {
             return .failure(.unreadable)
         }
         if let name = manifest.name {
@@ -173,12 +201,65 @@ public enum DevApps {
             manifest.stage = stage.rawValue
         }
         if let icon = manifest.icon {
-            guard (icon as NSString).isAbsolutePath,
+            guard let project, (icon as NSString).isAbsolutePath,
                   isIcon(URL(fileURLWithPath: icon), insideProject: project) else {
                 return .failure(.iconOutsideProject)
             }
         }
         return .success(manifest)
+    }
+
+    private struct Binding: Decodable {
+        let path: String
+        let bundleID: String
+    }
+
+    /// The binding grants no permissions to siblings, icons or path aliases.
+    private static func permitsBinding(path: String, appID: String?, file: URL) -> Bool {
+        guard let appID, isValidAppID(appID), WorkshopCardQuery.accepts(path: path),
+              let data = regularFile(file.path, limit: 64 * 1024, ownerOnly: true),
+              let bindings = try? JSONDecoder().decode([Binding].self, from: data),
+              bindings.allSatisfy({ WorkshopCardQuery.accepts(path: $0.path) && isValidAppID($0.bundleID) }),
+              Set(bindings.map(\.path)).count == bindings.count,
+              bindings.contains(where: { $0.path == path && $0.bundleID == appID }) else { return false }
+
+        // Bundle(url:) may cache values across updates, so read the plist afresh.
+        guard let plist = regularFile(path + "/Contents/Info.plist", limit: 1024 * 1024),
+              let info = try? PropertyListDecoder().decode(BundleInfo.self, from: plist),
+              info.CFBundlePackageType == "APPL", info.CFBundleIdentifier == appID,
+              !info.CFBundleExecutable.isEmpty, !info.CFBundleExecutable.contains("/"),
+              info.CFBundleExecutable.rangeOfCharacter(from: .controlCharacters) == nil else { return false }
+        let binary = path + "/Contents/MacOS/" + info.CFBundleExecutable
+        let fd = open(binary, O_RDONLY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW_ANY)
+        guard fd >= 0 else { return false }
+        defer { close(fd) }
+        var attributes = stat()
+        return fstat(fd, &attributes) == 0 && attributes.st_mode & S_IFMT == S_IFREG
+            && attributes.st_size > 0 && access(binary, X_OK) == 0
+    }
+
+    private struct BundleInfo: Decodable {
+        let CFBundlePackageType: String
+        let CFBundleIdentifier: String
+        let CFBundleExecutable: String
+    }
+
+    /// Do not follow links in any component. O_NONBLOCK also prevents waiting
+    /// on a FIFO before we can check the actual descriptor.
+    private static func regularFile(_ path: String, limit: Int, ownerOnly: Bool = false) -> Data? {
+        let fd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW_ANY)
+        guard fd >= 0 else { return nil }
+        defer { close(fd) }
+        var attributes = stat()
+        guard fstat(fd, &attributes) == 0, attributes.st_mode & S_IFMT == S_IFREG,
+              attributes.st_nlink == 1, attributes.st_size > 0, attributes.st_size <= limit else { return nil }
+        if ownerOnly {
+            let mode = attributes.st_mode & 0o7777
+            guard attributes.st_uid == geteuid(), mode == 0o600 || mode == 0o400 else { return nil }
+        }
+        let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: false)
+        guard let data = try? handle.read(upToCount: limit + 1), data.count == attributes.st_size else { return nil }
+        return data
     }
 
     private static func isValidAppID(_ value: String) -> Bool {
@@ -208,12 +289,16 @@ public enum DevApps {
     ///
     /// Папка проекта нужна дальше: иконка из манифеста обязана лежать внутри неё.
     public static func workshopProjectDirectory(for url: URL) -> URL? {
+        workshopProjectDirectory(for: url, roots: developmentRoots)
+    }
+
+    private static func workshopProjectDirectory(for url: URL, roots: [URL]) -> URL? {
         guard url.pathExtension.lowercased() == "app" else { return nil }
 
         let resolved = url.resolvingSymlinksInPath()
         let pathComponents = resolved.pathComponents
 
-        for developmentRoot in developmentRoots {
+        for developmentRoot in roots {
             let root = developmentRoot.resolvingSymlinksInPath()
             let rootComponents = root.pathComponents
 
