@@ -2,10 +2,57 @@ import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
 
+/// Consume the release as well. A drag begun on a control still belongs to it.
+struct SettingsOutsideClick {
+    enum Action { case forward, dismiss, consume }
+    private var swallowed: Set<NSEvent.EventType> = []
+
+    mutating func action(_ type: NSEvent.EventType, point: CGPoint, panel: CGRect?) -> Action {
+        switch type {
+        case .leftMouseDown, .rightMouseDown:
+            let up: NSEvent.EventType = type == .leftMouseDown ? .leftMouseUp : .rightMouseUp
+            swallowed.remove(up)
+            guard let panel, !panel.isEmpty, !panel.contains(point) else { return .forward }
+            swallowed.insert(up)
+            return .dismiss
+        case .leftMouseDragged, .rightMouseDragged:
+            return swallowed.contains(type == .leftMouseDragged ? .leftMouseUp : .rightMouseUp)
+                ? .consume : .forward
+        case .leftMouseUp, .rightMouseUp:
+            return swallowed.remove(type) == nil ? .forward : .consume
+        default:
+            return .forward
+        }
+    }
+}
+
 /// Безрамочное окно обязано явно уметь становиться key, иначе клавиатура не работает.
 final class OverlayPanel: NSPanel {
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
+
+    private var settingsClick = SettingsOutsideClick()
+
+    override func sendEvent(_ event: NSEvent) {
+        switch event.type {
+        case .leftMouseDown, .rightMouseDown, .leftMouseDragged, .rightMouseDragged,
+             .leftMouseUp, .rightMouseUp:
+            let state = AppState.shared
+            let frame = state.settingsPreview == nil ? nil : state.settingsPanelFrame
+            var point = event.locationInWindow
+            if let view = contentView, frame != nil {
+                point = view.convert(point, from: nil)
+                if !view.isFlipped { point.y = view.bounds.height - point.y }
+            }
+            switch settingsClick.action(event.type, point: point, panel: frame) {
+            case .dismiss: state.closeSettingsPreview(); return
+            case .consume: return
+            case .forward: break
+            }
+        default: break
+        }
+        super.sendEvent(event)
+    }
 
     // Страховочный путь для Esc: если событие дошло до окна мимо
     // локального монитора, responder chain превратит его в cancelOperation.

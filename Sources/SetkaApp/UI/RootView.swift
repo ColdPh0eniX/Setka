@@ -205,6 +205,9 @@ private struct GridOverlay: View {
                                  chooseBackgroundImage: OverlayController.shared.chooseBackgroundImage)
                         .frame(width: panelWidth, height: min(690, max(200, viewport.size.height - 48)))
                         .contentShape(Rectangle())
+                        .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .named("root")) }) {
+                            state.settingsPanelFrame = $0
+                        }
                         .padding(.trailing, 20)
                 }
             }

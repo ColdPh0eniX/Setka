@@ -114,6 +114,24 @@ import Testing
         #expect(state.persistenceError != nil && fixture.entries.isEmpty)
     }
 
+    @Test("Closing settings eats the entire click but preserves a slider drag")
+    func outsideClick() {
+        let rect = CGRect(x: 938, y: 70, width: 408, height: 690)
+        let inside = CGPoint(x: 950, y: 300)
+        let outside = CGPoint(x: 200, y: 220)
+        var routing = SettingsOutsideClick()
+        #expect(routing.action(.leftMouseDown, point: inside, panel: rect) == .forward)
+        #expect(routing.action(.leftMouseDragged, point: outside, panel: rect) == .forward)
+        #expect(routing.action(.leftMouseUp, point: outside, panel: rect) == .forward)
+        #expect(routing.action(.leftMouseDown, point: outside, panel: rect) == .dismiss)
+        #expect(routing.action(.leftMouseDragged, point: inside, panel: nil) == .consume)
+        #expect(routing.action(.leftMouseUp, point: outside, panel: nil) == .consume)
+        #expect(routing.action(.leftMouseDown, point: outside, panel: nil) == .forward)
+        #expect(routing.action(.leftMouseUp, point: outside, panel: nil) == .forward)
+        #expect(routing.action(.rightMouseDown, point: outside, panel: rect) == .dismiss)
+        #expect(routing.action(.rightMouseUp, point: outside, panel: nil) == .consume)
+    }
+
     @Test("The shelf is capped only by the viewport, never by column count")
     func independentShelf() {
         let viewport = CGSize(width: 1280, height: 720)

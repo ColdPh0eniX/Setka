@@ -55,6 +55,8 @@ final class AppState: ObservableObject {
     @Published private(set) var settingsPreview: GridSettingsDraft?
     @Published private(set) var backgroundImageRevision = 0
     private var settingsPreviewBase: GridSettingsDraft?
+    // Measured in the root view. No redraw is needed for event routing.
+    var settingsPanelFrame: CGRect = .zero
     @Published var searchQuery = "" {
         didSet { if searchQuery != oldValue { currentPage = 0; selectedID = nil } }
     }
@@ -207,6 +209,7 @@ final class AppState: ObservableObject {
 
     func closeSettingsPreview() {
         guard settingsPreview != nil else { return }
+        settingsPanelFrame = .zero
         settingsPreviewBase = nil
         settingsPreview = nil
     }
