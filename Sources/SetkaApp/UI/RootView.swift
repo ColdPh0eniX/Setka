@@ -248,6 +248,9 @@ private struct GridOverlay: View {
         .animation(settings.reduceMotion ? nil : .spring(duration: 0.22), value: state.folderDropPrompt)
         .animation(settings.reduceMotion ? nil : .spring(duration: 0.22), value: state.showPageManager)
         // Раскрытие из иконки Дока (зум от точки клика) / растворение обратно.
+        .onChange(of: state.overlayIsVisible) { _, visible in
+            if !visible { isPanningPages = false }
+        }
         .opacity(state.overlayIsVisible ? 1 : 0)
         .scaleEffect(
             state.overlayIsVisible || state.settings.reduceMotion
@@ -265,7 +268,7 @@ private struct GridOverlay: View {
     private var rootDragGesture: some Gesture {
         DragGesture(minimumDistance: 6, coordinateSpace: .named("root"))
             .onChanged { value in
-                guard state.settingsPreview == nil, !state.showPageManager else { return }
+                guard state.overlayIsVisible, state.settingsPreview == nil, !state.showPageManager else { return }
                 // Жест начался на полке мастерской — не наш: оттуда ничего
                 // не таскают, и страницы ею не листают. Проверка пустоты полки
                 // тут не лишняя: если рамка вдруг осталась от прошлой полки,
@@ -286,7 +289,7 @@ private struct GridOverlay: View {
                 }
             }
             .onEnded { _ in
-                guard state.settingsPreview == nil, !state.showPageManager else {
+                guard state.overlayIsVisible, state.settingsPreview == nil, !state.showPageManager else {
                     isPanningPages = false
                     return
                 }

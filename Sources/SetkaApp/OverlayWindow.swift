@@ -126,6 +126,10 @@ final class OverlayController: NSObject, NSWindowDelegate {
         let revision = presentationRevision
         isPresenting = false
         // Сначала анимация растворения, потом настоящий orderOut.
+        // The panel can disappear before mouse-up. End dwell, reorder and
+        // repeated edge flips immediately, without committing the drop.
+        if DragController.shared.isDragging { DragController.shared.cancel() }
+        AppState.shared.resetScrolling()
         AppState.shared.closeSettingsPreview()
         AppState.shared.overlayIsVisible = false
         backgroundPicker?.cancel(nil)
