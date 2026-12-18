@@ -7,6 +7,7 @@ public enum IPCCommand: String, Codable, Sendable, CaseIterable {
     case toggle
     case rescan
     case status
+    case workshop
     case reloadSettings = "reload-settings"
     case reloadLayout = "reload-layout"
     case page
@@ -27,6 +28,7 @@ public struct IPCRequest: Codable, Sendable {
     public let page: Int?
     /// Exact loaded shelf key, only for status; never a file to read.
     public let path: String?
+    public let workshop: IPCWorkshopAction?
     /// Токен коннектора (см. ConnectorToken) — только для мозга Ланы.
     public let token: String?
     /// Зачем модель это делает — САМООТЧЁТ, а не факт (до 200 знаков).
@@ -40,10 +42,12 @@ public struct IPCRequest: Codable, Sendable {
     public let entry: String?
 
     public init(command: IPCCommand, page: Int? = nil, token: String? = nil,
-                reason: String? = nil, entry: String? = nil, path: String? = nil) {
+                reason: String? = nil, entry: String? = nil, path: String? = nil,
+                workshop: IPCWorkshopAction? = nil) {
         self.command = command
         self.page = page
         self.path = path
+        self.workshop = workshop
         self.token = token
         self.reason = reason
         self.entry = entry
@@ -63,7 +67,7 @@ public struct IPCRequest: Codable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey, CaseIterable {
-        case command, page, token, reason, entry, path
+        case command, page, token, reason, entry, path, workshop
     }
 
     /// Ключ произвольного имени — чтобы увидеть всё, что реально прислали.
@@ -88,6 +92,15 @@ public struct IPCRequest: Codable, Sendable {
         token = try c.decodeIfPresent(String.self, forKey: .token)
         reason = try c.decodeIfPresent(String.self, forKey: .reason)
         entry = try c.decodeIfPresent(String.self, forKey: .entry)
+        if command == .workshop {
+            guard !c.contains(.page), !c.contains(.entry), !c.contains(.path),
+                  let action = try? c.decode(IPCWorkshopAction.self, forKey: .workshop),
+                  action != .status || !c.contains(.reason) else { throw UnknownArgument() }
+            workshop = action
+        } else {
+            guard !c.contains(.workshop) else { throw UnknownArgument() }
+            workshop = nil
+        }
     }
 }
 
@@ -126,16 +139,19 @@ public struct IPCResponse: Codable, Sendable {
     public let message: String?
     public let status: IPCStatus?
     public let workshopCard: IPCWorkshopCardStatus?
+    public let workshop: IPCWorkshopReceipt?
     /// Закрытая причина отказа (см. IPCRefusal). Опционально — старый JSON без
     /// этого поля читается как nil.
     public let refusal: IPCRefusal?
 
     public init(ok: Bool, message: String? = nil, status: IPCStatus? = nil,
-               refusal: IPCRefusal? = nil, workshopCard: IPCWorkshopCardStatus? = nil) {
+               refusal: IPCRefusal? = nil, workshopCard: IPCWorkshopCardStatus? = nil,
+               workshop: IPCWorkshopReceipt? = nil) {
         self.ok = ok
         self.message = message
         self.status = status
         self.workshopCard = workshopCard
+        self.workshop = workshop
         self.refusal = refusal
     }
 

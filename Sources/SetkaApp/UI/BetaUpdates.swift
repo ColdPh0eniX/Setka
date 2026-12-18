@@ -58,7 +58,20 @@ final class BetaUpdates: ObservableObject {
 
     static let build = Int(Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "") ?? 0
     static let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev"
-    static var installedVersion: String { "\(version) · сборка \(build)" }
+    // The channel is a preference for future updates, independent of this binary.
+    static var installedVersion: String {
+        versionLabel(version: version, build: build,
+                     stage: Bundle.main.object(forInfoDictionaryKey: "SetkaBuildStage") as? String)
+    }
+
+    static func versionLabel(version: String, build: Int, stage: String?) -> String {
+        let suffix = switch stage {
+        case "beta": " · Бета"
+        case "release": " · Релиз"
+        default: ""
+        }
+        return "\(version)\(suffix) · сборка \(build)"
+    }
 
     private let defaults: UserDefaults
     private let fetch: @Sendable (UpdateChannel) async throws -> BetaRelease?

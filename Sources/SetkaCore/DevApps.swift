@@ -5,8 +5,10 @@ import Foundation
 public struct DevAppManifest: Codable, Sendable {
     /// Отображаемое имя (иначе — имя бандла).
     public var name: String?
-    /// Абсолютный путь к .app в обычном проекте или по отдельной привязке владельца.
+    /// Абсолютный путь к .app или к index.html при kind = "html".
     public var path: String
+    /// Missing for ordinary applications. Web documents require an explicit "html".
+    public var kind: String?
     /// Абсолютный путь к кастомной иконке (png), опционально.
     public var icon: String?
     public var appID: String?
@@ -17,9 +19,11 @@ public struct DevAppManifest: Codable, Sendable {
     public var version: String?
 
     public init(name: String? = nil, path: String, icon: String? = nil, appID: String? = nil,
-                stage: String? = nil, version: String? = nil, familyID: String? = nil) {
+                stage: String? = nil, version: String? = nil, familyID: String? = nil,
+                kind: String? = nil) {
         self.name = name
         self.path = path
+        self.kind = kind
         self.icon = icon
         self.appID = appID
         self.familyID = familyID
@@ -166,32 +170,54 @@ public enum DevApps {
         validate(file: file, bindingsFile: bindingsFile)
     }
 
-    private static func validate(file: URL, bindingsFile: URL) -> Result<DevAppManifest, DevAppRejectionReason> {
+    static func validate(file: URL, bindingsFile: URL, roots: [URL] = developmentRoots,
+                         htmlRoot: URL = HTMLPreview.root) -> Result<DevAppManifest, DevAppRejectionReason> {
         guard let data = try? Data(contentsOf: file),
               let manifest = try? JSONDecoder().decode(DevAppManifest.self, from: data) else {
             return .failure(.unreadable)
         }
-        return validate(manifest: manifest, roots: developmentRoots, bindingsFile: bindingsFile)
+        if manifest.kind == "html" {
+            // Reject rather than silently ignore instructions to run a command or URL.
+            let fields = Set(["kind", "path", "name", "icon", "appID", "familyID", "stage", "version"])
+            guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  fields.isSuperset(of: object.keys) else { return .failure(.badMetadata) }
+        }
+        return validate(manifest: manifest, roots: roots, bindingsFile: bindingsFile, htmlRoot: htmlRoot)
     }
 
     public static func validate(manifest: DevAppManifest) -> Result<DevAppManifest, DevAppRejectionReason> {
         validate(manifest: manifest, roots: developmentRoots, bindingsFile: bindingsFile)
     }
 
-    static func validate(manifest input: DevAppManifest, roots: [URL], bindingsFile: URL)
+    static func validate(manifest input: DevAppManifest, roots: [URL], bindingsFile: URL?,
+                         htmlRoot: URL = HTMLPreview.root)
         -> Result<DevAppManifest, DevAppRejectionReason> {
         var manifest = input
         guard (manifest.path as NSString).isAbsolutePath else { return .failure(.pathOutsideWorkshop) }
-        let url = URL(fileURLWithPath: manifest.path)
-        // Do not let a symlink at a bound path become an ordinary project on replacement.
-        let components = url.pathComponents
-        let inRoot = roots.contains { components.starts(with: $0.pathComponents) }
-        let project = inRoot ? workshopProjectDirectory(for: url, roots: roots) : nil
-        guard project != nil || permitsBinding(path: manifest.path, appID: manifest.appID, file: bindingsFile) else {
-            return .failure(.pathOutsideWorkshop)
-        }
-        guard FileManager.default.fileExists(atPath: url.resolvingSymlinksInPath().path) else {
-            return .failure(.unreadable)
+        let project: URL?
+        if manifest.kind == "html" {
+            guard manifest.name != nil else { return .failure(.badName) }
+            guard let folder = HTMLPreview.project(for: manifest.path, under: htmlRoot) else {
+                return .failure(.pathOutsideWorkshop)
+            }
+            guard HTMLPreview.readableFile(manifest.path) else { return .failure(.unreadable) }
+            project = folder
+        } else {
+            guard manifest.kind == nil else { return .failure(.badMetadata) }
+            let url = URL(fileURLWithPath: manifest.path)
+            // Do not let a symlink at a bound path become an ordinary project on replacement.
+            let components = url.pathComponents
+            let inRoot = roots.contains { components.starts(with: $0.pathComponents) }
+            project = inRoot ? workshopProjectDirectory(for: url, roots: roots) : nil
+            if project == nil {
+                guard let bindingsFile,
+                      permitsBinding(path: manifest.path, appID: manifest.appID, file: bindingsFile) else {
+                    return .failure(.pathOutsideWorkshop)
+                }
+            }
+            guard FileManager.default.fileExists(atPath: url.resolvingSymlinksInPath().path) else {
+                return .failure(.unreadable)
+            }
         }
         if let name = manifest.name {
             let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -217,10 +243,13 @@ public enum DevApps {
             else { return .failure(.badMetadata) }
         }
         if let icon = manifest.icon {
-            guard let project, (icon as NSString).isAbsolutePath,
-                  isIcon(URL(fileURLWithPath: icon), insideProject: project) else {
-                return .failure(.iconOutsideProject)
-            }
+            guard let project, (icon as NSString).isAbsolutePath else { return .failure(.iconOutsideProject) }
+            // HTML requires an exact descendant and a regular file opened without
+            // following any links. The .app resolver allows in-project links.
+            let allowed = manifest.kind == "html"
+                ? HTMLPreview.allowsIcon(icon, in: project)
+                : isIcon(URL(fileURLWithPath: icon), insideProject: project)
+            guard allowed else { return .failure(.iconOutsideProject) }
         }
         return .success(manifest)
     }
@@ -232,10 +261,10 @@ public enum DevApps {
 
     /// The binding grants no permissions to siblings, icons or path aliases.
     private static func permitsBinding(path: String, appID: String?, file: URL) -> Bool {
-        guard let appID, isValidAppID(appID), WorkshopCardQuery.accepts(path: path),
+        guard let appID, isValidAppID(appID), WorkshopCardQuery.acceptsApplication(path: path),
               let data = regularFile(file.path, limit: 64 * 1024, ownerOnly: true),
               let bindings = try? JSONDecoder().decode([Binding].self, from: data),
-              bindings.allSatisfy({ WorkshopCardQuery.accepts(path: $0.path) && isValidAppID($0.bundleID) }),
+              bindings.allSatisfy({ WorkshopCardQuery.acceptsApplication(path: $0.path) && isValidAppID($0.bundleID) }),
               Set(bindings.map(\.path)).count == bindings.count,
               bindings.contains(where: { $0.path == path && $0.bundleID == appID }) else { return false }
 
@@ -305,7 +334,10 @@ public enum DevApps {
     ///
     /// Папка проекта нужна дальше: иконка из манифеста обязана лежать внутри неё.
     public static func workshopProjectDirectory(for url: URL) -> URL? {
-        workshopProjectDirectory(for: url, roots: developmentRoots)
+        if url.isFileURL, let project = HTMLPreview.project(for: url.path, under: HTMLPreview.root) {
+            return permitsHTMLPreview(at: url) ? project : nil
+        }
+        return workshopProjectDirectory(for: url, roots: developmentRoots)
     }
 
     private static func workshopProjectDirectory(for url: URL, roots: [URL]) -> URL? {
@@ -361,7 +393,7 @@ public enum DevApps {
         if let guideURL, FileManager.default.fileExists(atPath: guideURL.path) {
             guideLocation = "Открой [GUIDE.md](\(guideURL.absoluteString))."
         } else {
-            guideLocation = "В пакете нет GUIDE.md. Открой GUIDE.md рядом с README.md в исходниках соответствующей сборки Сетки V1."
+            guideLocation = "Открой Contents/Resources/GUIDE.md в установленном пакете Сетки или GUIDE.md рядом с README.md в исходниках своей сборки."
         }
         return """
         # Как добавить приложение на полку Сетки
@@ -370,6 +402,8 @@ public enum DevApps {
 
         Для уже установленной программы начни с раздела «Привязка установленной сборки».
         Для сборки в проекте перейди к разделу «Подготовь одну карточку».
+        Для проекта без .app открой «Веб-прототип без приложения».
+        Видимость полки проверяй командой workshop status из встроенного setka-cli.
         Проверь манифест вне DevApps командой validate-manifest. В эту папку пишет
         только редактор полки. Запись вызывает сканирование и меняет состояние Сетки.
         После подключения проверь загрузку конкретной карточки через status --path.

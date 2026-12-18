@@ -62,6 +62,15 @@ struct SettingsView: View {
                     .foregroundStyle(.orange)
                     .help("В разделе «Подробнее» есть предупреждение о правах управления")
             }
+            Button { state.showWelcome() } label: {
+                Image(systemName: "questionmark.circle")
+                    .font(.system(size: 16))
+                    .frame(width: 26, height: 28)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.borderless)
+            .accessibilityLabel("Знакомство с Сеткой")
+            .help("Как пользоваться Сеткой")
             Button(action: close) {
                 Image(systemName: "xmark")
                     .font(.system(size: 12, weight: .semibold))
@@ -116,6 +125,15 @@ struct SettingsView: View {
         Form {
             UpdateChannelSection()
 
+            Section("Мастерская") {
+                Toggle("Показывать полку", isOn: binding(\.showWorkshop))
+                    .help("Если скрыть полку, все ярлыки сохранятся")
+                if state.settings.showWorkshop {
+                    sizeControl("Значки полки", value: previewBinding(\.workshopIconSize), limits: 32 ... 96)
+                }
+                AgentPromptButton()
+            }
+
             Section("Оформление") {
                 HStack(spacing: 10) {
                     themeButton(.graphite, label: "Графит")
@@ -141,14 +159,6 @@ struct SettingsView: View {
                 Stepper("Столбцы  \(gridDraft.columns)", value: previewBinding(\.columns), in: 3 ... 12)
                 Stepper("Строки  \(gridDraft.rows)", value: previewBinding(\.rows), in: 2 ... 10)
                 sizeControl("Значки сетки", value: previewBinding(\.iconSize), limits: 48 ... 192)
-            }
-
-            Section {
-                Toggle("Показывать полку", isOn: binding(\.showWorkshop))
-                    .help("Приложения мастерской остаются на полке, даже когда она скрыта")
-                if state.settings.showWorkshop {
-                    sizeControl("Значки полки", value: previewBinding(\.workshopIconSize), limits: 32 ... 96)
-                }
             }
         }
         .formStyle(.grouped)
@@ -221,13 +231,11 @@ struct SettingsView: View {
             // Единственное место, где режим 2 включается и выключается.
             // Ни IPC, ни URL-схема, ни правка settings.json этого не умеют:
             // глагола, расширяющего собственные права, у модели нет.
-            Section("Связка с Ланой") {
+            Section("Управление агентом") {
                 Toggle("Лана за пультом", isOn: controlModeBinding)
                 Text(state.controlMode
-                     ? "Изменяющие команды снаружи (пересканирование, перечтение "
-                       + "настроек и раскладки) разрешены. В углу сетки виден признак."
-                     : "Команды изменения настроек и раскладки извне "
-                       + "отклоняются. Показ и скрытие работают всегда.")
+                     ? "Агент может показывать и скрывать полку, обновлять список приложений, менять настройки и раскладку."
+                     : "Включи, чтобы агент мог показывать и скрывать полку. Он также сможет обновлять список приложений, менять настройки и раскладку.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
 

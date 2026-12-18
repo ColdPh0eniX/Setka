@@ -15,7 +15,7 @@ struct WorkshopShelfView: View {
                              previewingGridSettings: state.settingsPreview != nil,
                              loadsRuntimeFacts: state.overlayIsVisible,
                              reduceMotion: settings.reduceMotion,
-                             interactive: state.overlayIsVisible && !state.showPageManager
+                             interactive: state.overlayIsVisible && !state.showPageManager && !state.showingWelcome
                                  && state.openGroupID == nil && state.folderDropPrompt == nil,
                              frameChanged: { DragController.shared.shelfFrame = $0 })
     }
@@ -175,7 +175,8 @@ private struct WorkshopItemView: View {
     private var side: CGFloat { metrics.side }
     private var stage: WorkshopStage? { item.stage.flatMap(WorkshopStage.init(manifestValue:)) }
     private var details: [String] {
-        [item.name, stage?.title, item.version, age].compactMap { $0 }
+        [item.name, item.url.pathExtension == "html" ? "Открыть в браузере" : nil,
+         stage?.title, item.version, age].compactMap { $0 }
     }
     private var iconBucket: CGFloat {
         if previewingGridSettings { return loadedBucket ?? 128 }

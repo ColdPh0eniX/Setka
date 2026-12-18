@@ -28,7 +28,33 @@ struct GridSettingsDraft: Equatable {
 /// Центральное состояние Сетки: раскладка, поиск, страницы, выбор, клавиатура.
 @MainActor
 final class AppState: ObservableObject {
-    static let shared = AppState()
+    static let shared = AppState(welcomeDefaults: .standard)
+
+    private let welcomeDefaults: UserDefaults?
+    private static let welcomeKey = "welcomeCompletedV1"
+    @Published private(set) var showingWelcome = false
+    var workshopStorageReady: Bool {
+        !settingsNeedsRecovery && !layoutNeedsRecovery && !layoutReloadInProgress
+    }
+
+    /// Called only by foreground presentation. Starting IPC in the background
+    /// must neither consume the introduction nor bring up a window.
+    func presentWelcomeIfNeeded() {
+        guard let welcomeDefaults, !welcomeDefaults.bool(forKey: Self.welcomeKey) else { return }
+        showWelcome()
+    }
+
+    func showWelcome() {
+        guard !showingWelcome else { return }
+        resetScrolling()
+        showingWelcome = true
+    }
+
+    func closeWelcome(completed: Bool = true) {
+        guard showingWelcome else { return }
+        if completed { welcomeDefaults?.set(true, forKey: Self.welcomeKey) }
+        showingWelcome = false
+    }
 
     private let settingsStore: SettingsStore
     private let layoutStore: LayoutStore
@@ -86,13 +112,14 @@ final class AppState: ObservableObject {
     @Published private(set) var settingsFileMentionsControlMode = false
 
     init(settingsStore: SettingsStore = SettingsStore(), layoutStore: LayoutStore = LayoutStore(),
-         startWatching: Bool = true,
+         startWatching: Bool = true, welcomeDefaults: UserDefaults? = nil,
          snapshotWriter: @escaping (SetkaState) throws -> String = { try SnapshotStore.takeChecked($0) },
          recordWriter: @escaping (JournalEntry) throws -> Void = { try Journal.appendChecked($0) },
          scanOverride: (@Sendable () async -> [AppItem])? = nil,
          modeReader: () -> Bool = { ControlModeStore.read() },
          modeWriter: @escaping (Bool) -> Bool = { ControlModeStore.write($0) },
          statusUpdater: @escaping (Bool) -> Void = { StatusItemController.shared.update(visible: $0) }) {
+        self.welcomeDefaults = welcomeDefaults
         self.settingsStore = settingsStore
         self.layoutStore = layoutStore
         self.snapshotWriter = snapshotWriter
@@ -758,9 +785,30 @@ final class AppState: ObservableObject {
     // MARK: - Запуск
 
     func launch(_ item: AppItem) {
+        guard !showingWelcome else { return }
         launchRevision &+= 1
         let request = launchRevision
         launchError = nil
+        if item.url.pathExtension.lowercased() == "html" {
+            // Resolve the user's browser, not the file handler or a command from
+            // the manifest. No URL from the prototype is passed to the launcher.
+            guard item.isDev, let scheme = URL(string: "https://example.invalid/"),
+                  let browser = NSWorkspace.shared.urlForApplication(toOpen: scheme),
+                  DevApps.permitsHTMLPreview(at: item.url) else {
+                launchError = "Не удалось открыть «\(item.name)». Проверь браузер и путь к index.html."
+                return
+            }
+            NSWorkspace.shared.open([item.url], withApplicationAt: browser,
+                                    configuration: NSWorkspace.OpenConfiguration()) { [weak self] app, error in
+                let opened = app != nil && error == nil
+                Task { @MainActor in
+                    guard let self, self.launchRevision == request else { return }
+                    if opened { OverlayController.shared.hide() }
+                    else { self.launchError = "Не удалось открыть «\(item.name)» в браузере." }
+                }
+            }
+            return
+        }
         // Check the approved path again. Never follow a different shortcut as a fallback.
         if item.isDev && !DevApps.permitsWorkshopLaunch(at: item.url, appID: item.appID) {
             launchError = FileManager.default.fileExists(atPath: item.path)
@@ -818,7 +866,9 @@ final class AppState: ObservableObject {
 
     /// Esc: шаг назад — диалог → менеджер страниц → группа → поиск → закрытие.
     func handleEscape() {
-        if settingsPreview != nil {
+        if showingWelcome {
+            closeWelcome()
+        } else if settingsPreview != nil {
             closeSettingsPreview()
         } else if folderDropPrompt != nil {
             cancelFolderDrop()
@@ -836,6 +886,11 @@ final class AppState: ObservableObject {
 
     /// true — событие обработано и дальше не идёт.
     func handleKey(_ event: NSEvent) -> Bool {
+        if showingWelcome {
+            if event.keyCode == 53 { closeWelcome(); return true }
+            // Let the card handle tab, space and return. Never forward to the grid.
+            return false
+        }
         if settingsPreview != nil {
             guard event.keyCode == 53 else { return false }
             closeSettingsPreview()
@@ -934,6 +989,7 @@ final class AppState: ObservableObject {
 
     @discardableResult
     func handleScroll(_ event: NSEvent) -> Bool {
+        guard !showingWelcome else { return false }
         guard settingsPreview == nil, openGroupID == nil, folderDropPrompt == nil else { return false }
         if showPageManager && textEditingIsActive { return true }
         var point = event.locationInWindow

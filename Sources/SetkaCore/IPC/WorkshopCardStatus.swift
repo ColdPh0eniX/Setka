@@ -17,6 +17,11 @@ public struct IPCWorkshopCardStatus: Codable, Sendable, Equatable {
 public enum WorkshopCardQuery {
     /// Pure string validation: never reads the path or resolves filesystem aliases.
     public static func accepts(path: String) -> Bool {
+        acceptsApplication(path: path) || HTMLPreview.project(for: path, under: HTMLPreview.root) != nil
+    }
+
+    /// Keep application bindings limited to the original bundle grammar.
+    static func acceptsApplication(path: String) -> Bool {
         guard path.hasPrefix("/"), path.utf8.count <= 4096,
               path.lowercased().hasSuffix(".app"),
               !path.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) }) else { return false }

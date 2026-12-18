@@ -7,7 +7,15 @@ struct RootView: View {
 
     var body: some View {
         let palette = Theme.palette(for: state.settings.appearance)
-        GridOverlay()
+        ZStack {
+            GridOverlay()
+                .disabled(state.showingWelcome)
+                .allowsHitTesting(!state.showingWelcome)
+                .accessibilityHidden(state.showingWelcome)
+            if state.showingWelcome && state.overlayIsVisible {
+                WelcomeCard(state: state)
+            }
+        }
             .environment(\.setkaPalette, palette)
             .tint(palette.accent)
             .environment(\.colorScheme, .dark)

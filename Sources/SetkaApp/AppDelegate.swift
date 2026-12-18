@@ -86,6 +86,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let overlay = OverlayController.shared
 
         switch request.command {
+        case .workshop:
+            guard let action = request.workshop else { return .refused(.noAuthority) }
+            return state.workshopControl(action, actor: actor, reason: request.reason)
         case .show:
             overlay.show()
             return .success("показано")

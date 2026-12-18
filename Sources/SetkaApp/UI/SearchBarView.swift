@@ -55,15 +55,9 @@ struct SearchBarView: View {
         )
         .contentShape(Capsule())
         .onTapGesture { focused = true }
-        .onAppear { focused = !state.showPageManager && state.settingsPreview == nil }
-        .onChange(of: state.showPageManager) {
-            focused = state.overlayIsVisible && !state.showPageManager && state.settingsPreview == nil
-        }
-        .onChange(of: state.overlayIsVisible) {
-            if state.overlayIsVisible && !state.showPageManager && state.settingsPreview == nil { focused = true }
-        }
-        .onChange(of: state.settingsPreview != nil) {
-            focused = state.overlayIsVisible && !state.showPageManager && state.settingsPreview == nil
+        .onChange(of: state.overlayIsVisible && !state.showingWelcome &&
+                  !state.showPageManager && state.settingsPreview == nil, initial: true) { _, available in
+            focused = available
         }
     }
 }

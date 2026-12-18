@@ -14,6 +14,10 @@ public struct AppScanner: Sendable {
     /// читаются из папки DevApps.
     public func scan(roots: [URL] = AppScanner.defaultRoots,
                      extraManifests: [DevAppManifest]? = nil) -> [AppItem] {
+        scan(roots: roots, extraManifests: extraManifests, htmlRoot: HTMLPreview.root)
+    }
+
+    func scan(roots: [URL], extraManifests: [DevAppManifest]?, htmlRoot: URL) -> [AppItem] {
         // Индекс живёт один скан. Для уже установленной программы используем
         // найденный путь без повторного обхода всех пакетов и их симлинков.
         var indexByPath: [String: Int] = [:]
@@ -24,6 +28,20 @@ public struct AppScanner: Sendable {
 
         // Приложения в разработке — из манифестов DevApps.
         for manifest in extraManifests ?? DevApps.manifests() {
+            if manifest.kind == "html" {
+                // A browser document has no bundle or executable. Never resolve a
+                // link here or let an application binding validate its target.
+                guard indexByPath[manifest.path] == nil,
+                      case .success(let card) = DevApps.validate(
+                        manifest: manifest, roots: [], bindingsFile: nil, htmlRoot: htmlRoot),
+                      let name = card.name else { continue }
+                indexByPath[card.path] = items.count
+                items.append(AppItem(path: card.path, name: name, bundleID: nil, isDev: true,
+                                     customIconPath: card.icon, appID: card.appID, stage: card.stage,
+                                     version: card.version, familyID: card.familyID))
+                continue
+            }
+            guard manifest.kind == nil else { continue }
             let url = URL(fileURLWithPath: manifest.path)
             let resolved = url.resolvingSymlinksInPath().path
             let index: Int

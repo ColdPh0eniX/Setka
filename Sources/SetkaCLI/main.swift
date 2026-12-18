@@ -19,15 +19,23 @@ setka — управление Сеткой из терминала.
   undo [id]         откатить последнюю изменяющую операцию
                     (id — идентификатор записи журнала, если она последняя)
   check-updates [--beta]  проверить релизы или бета-выпуски на GitHub без установки
+  agent-prompt      инструкция для агента без запуска Сетки
+  workshop status   состояние полки, число выбранных карточек и доступ агента (JSON)
+  workshop on|off [--dry-run] --reason "зачем"
+                    показать или скрыть полку. С --dry-run только проверить
+                    доступ и предполагаемое изменение. Сетка должна быть запущена,
+                    в настройках включён режим «Лана за пультом»
   status            состояние (JSON)
-  status --path <absolute.app>
+  status --path /path/to/App.app
+  status --path "$HOME/Developer/Setka/Project/index.html"
                     загрузка и отбор карточки (selectedForShelf), имя, appID, familyID, stage и version
   validate-manifest <file.json>
                     проверить карточку вне DevApps без запуска и сокета
   help              эта справка
 
---reason "…" — объяснение (до 200 знаков). От руки не требуется; сторонним
-процессам оно обязательно для изменяющих команд, иначе отказ «нужно».
+--reason "…" обязательно для workshop on и off, включая --dry-run,
+и изменяющих команд сторонних процессов. Укажи причину до 200 знаков.
+Если ответ потерялся, перед повтором проверь workshop status и журнал.
 
 Файлы: ~/Library/Application Support/Setka/{settings.json, layout.json,
 journal.jsonl, snapshots/}
@@ -42,6 +50,12 @@ var arguments = Array(CommandLine.arguments.dropFirst())
 guard let first = arguments.first, first != "help", first != "--help", first != "-h" else {
     print(usage)
     exit(arguments.isEmpty ? 1 : 0)
+}
+
+if first == "agent-prompt" {
+    guard arguments.count == 1 else { fail("Использование: setka agent-prompt") }
+    print(WorkshopGuide.agentPrompt)
+    exit(0)
 }
 
 if first == "check-updates" {
@@ -99,11 +113,21 @@ guard let command = IPCCommand(rawValue: first) else {
     fail("Неизвестная команда: \(first)\n\n\(usage)")
 }
 
+// Parse the full operation before consuming any shared flags. A malformed
+// preview must never be treated as an ordinary write.
+let workshopRequest: IPCRequest?
+if command == .workshop {
+    do { workshopRequest = try WorkshopArguments.request(Array(arguments.dropFirst())) }
+    catch { fail("Нужно: setka workshop status или setka workshop on|off [--dry-run] --reason \"зачем\" (1–200 знаков)") }
+} else {
+    workshopRequest = nil
+}
+
 // Validate all addressed status arguments before constructing the client.
 let statusPath: String?
 if command == .status {
     do { statusPath = try StatusArguments.path(in: Array(arguments.dropFirst())) }
-    catch { fail("Нужно: setka status [--path /absolute/path/App.app]; путь точный, без ./../ и ссылочных подстановок") }
+    catch { fail("Нужно: setka status [--path /path/to/App.app] или setka status --path \"$HOME/Developer/Setka/Project/index.html\". Нужен точный путь без ./../ и ссылочных подстановок") }
 } else {
     if arguments.contains("--path") { fail("--path поддерживает только status") }
     statusPath = nil
@@ -112,7 +136,7 @@ if command == .status {
 // --reason "текст" — необязательное объяснение; вырезаем его из аргументов,
 // чтобы позиционные разбирались как раньше.
 var reason: String?
-if let flag = arguments.firstIndex(of: "--reason") {
+if command != .workshop, let flag = arguments.firstIndex(of: "--reason") {
     guard flag + 1 < arguments.count else {
         fail("После --reason нужен текст: setka undo --reason \"вернуть как было\"")
     }
@@ -134,7 +158,8 @@ if command == .undo, arguments.count > 1 {
     entry = arguments[1]
 }
 
-let request = IPCRequest(command: command, page: page, reason: reason, entry: entry, path: statusPath)
+let request = workshopRequest ?? IPCRequest(command: command, page: page, reason: reason,
+                                            entry: entry, path: statusPath)
 let client = IPCClient()
 
 func send() throws -> IPCResponse {
@@ -185,6 +210,20 @@ do {
 }
 
 func report(_ response: IPCResponse) {
+    if let action = request.workshop {
+        guard let receipt = response.workshop, receipt.action == action, receipt.ok == response.ok else {
+            fail(response.refusal?.rawValue ?? "Сетка не подтвердила состояние полки. Проверь workshop status и журнал перед повтором.")
+        }
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        do {
+            FileHandle.standardOutput.write(try encoder.encode(receipt))
+            FileHandle.standardOutput.write(Data([0x0a]))
+        } catch {
+            fail("Не удалось вывести состояние полки. Проверь workshop status и журнал перед повтором.")
+        }
+        exit(receipt.ok ? 0 : 1)
+    }
     if let statusPath, response.ok {
         guard let card = response.workshopCard, card.path == statusPath else {
             fail("Эта Сетка не вернула адресный статус карточки; принятие не подтверждено")

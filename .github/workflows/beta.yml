@@ -28,7 +28,8 @@ jobs:
           app="dist/Setka.app"
           version="$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")"
           build="$(plutil -extract CFBundleVersion raw "$app/Contents/Info.plist")"
-          [[ "$GITHUB_REF_NAME" == "v$version" || "$GITHUB_REF_NAME" == "v$version-beta.$build" ]]
+          stage="$(plutil -extract SetkaBuildStage raw "$app/Contents/Info.plist")"
+          [[ ( "$GITHUB_REF_NAME" == "v$version" && "$stage" == release ) || ( "$GITHUB_REF_NAME" == "v$version-beta.$build" && "$stage" == beta ) ]]
           test "$(plutil -extract CFBundleIdentifier raw "$app/Contents/Info.plist")" = ru.setka.app
           codesign --verify --deep --strict "$app"
           codesign --verify --strict "$app/Contents/MacOS/setka-cli"

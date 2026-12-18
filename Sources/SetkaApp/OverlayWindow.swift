@@ -38,7 +38,7 @@ final class OverlayPanel: NSPanel {
         case .leftMouseDown, .rightMouseDown, .leftMouseDragged, .rightMouseDragged,
              .leftMouseUp, .rightMouseUp:
             let state = AppState.shared
-            let frame = state.settingsPreview == nil ? nil : state.settingsPanelFrame
+            let frame = state.settingsPreview == nil || state.showingWelcome ? nil : state.settingsPanelFrame
             var point = event.locationInWindow
             if let view = contentView, frame != nil {
                 point = view.convert(point, from: nil)
@@ -86,6 +86,7 @@ final class OverlayController: NSObject, NSWindowDelegate {
         }
         let panel = self.panel ?? makePanel()
         AppState.shared.willShow()
+        AppState.shared.presentWelcomeIfNeeded()
         BetaUpdates.shared.checkIfDue()
         let screen = screenUnderCursor()
         panel.setFrame(screen.frame, display: true)
@@ -130,6 +131,7 @@ final class OverlayController: NSObject, NSWindowDelegate {
         // repeated edge flips immediately, without committing the drop.
         if DragController.shared.isDragging { DragController.shared.cancel() }
         AppState.shared.resetScrolling()
+        AppState.shared.closeWelcome(completed: false)
         AppState.shared.closeSettingsPreview()
         AppState.shared.overlayIsVisible = false
         backgroundPicker?.cancel(nil)
@@ -172,6 +174,7 @@ final class OverlayController: NSObject, NSWindowDelegate {
 
     func openSettings() {
         if !isVisible || hideWork != nil { show() }
+        AppState.shared.closeWelcome()
         DragController.shared.cancel()
         AppState.shared.resetScrolling()
         AppState.shared.openSettingsPreview()
