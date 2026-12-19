@@ -11,7 +11,7 @@ struct BackgroundView: View {
         case .gradient:
             AnimatedGraphiteWaves(frozen: state.settings.reduceMotion
                                   || systemReduceMotion
-                                  || state.showingWelcome
+                                  || state.showingWelcome || state.showingInfo
                                   || state.settingsPreview != nil
                                   || !state.overlayIsVisible)
         case .image(let path):

@@ -5,6 +5,7 @@ import SetkaCore
 struct AgentPromptButton: View {
     @Environment(\.setkaPalette) private var theme
     @State private var copied: Bool?
+    @State private var attempt = 0
 
     static func copyPrompt(to pasteboard: NSPasteboard) -> Bool {
         pasteboard.clearContents()
@@ -14,15 +15,27 @@ struct AgentPromptButton: View {
     var body: some View {
         Button {
             copied = Self.copyPrompt(to: .general)
+            attempt &+= 1
         } label: {
-            Label(caption, systemImage: copied == true ? "checkmark" : "doc.on.doc")
+            ZStack {
+                Label("Скопировать текст для агента", systemImage: "doc.on.doc").hidden()
+                Label(caption, systemImage: copied == true ? "checkmark" : "doc.on.doc")
+            }
                 .font(.ui(12, .semibold))
                 .foregroundStyle(theme.accentLight)
-                .padding(.vertical, 4)
-                .contentShape(Rectangle())
+                .padding(.horizontal, 12)
+                .frame(minHeight: 32)
+                .background(theme.accent.opacity(0.10), in: Capsule())
+                .overlay(Capsule().strokeBorder(theme.accent.opacity(0.3)))
+                .contentShape(Capsule())
         }
         .buttonStyle(.plain)
-        .help("Скопировать инструкцию для чата с агентом. Доступ к управлению не меняется.")
+        .help("Копирует текст в буфер обмена. Права агента не меняются.")
+        .task(id: attempt) {
+            guard copied != nil else { return }
+            do { try await Task.sleep(for: .seconds(3)) } catch { return }
+            copied = nil
+        }
     }
 
     private var caption: String {
@@ -34,145 +47,238 @@ struct AgentPromptButton: View {
     }
 }
 
+enum TourTarget: Hashable {
+    case search, dots, pages, shelf, settings, shelfPrompt
+}
+
+struct TourAnchors: PreferenceKey {
+    static var defaultValue: [TourTarget: Anchor<CGRect>] { [:] }
+    static func reduce(value: inout [TourTarget: Anchor<CGRect>], nextValue: () -> [TourTarget: Anchor<CGRect>]) {
+        value.merge(nextValue(), uniquingKeysWith: { _, latest in latest })
+    }
+}
+
+extension View {
+    func tourTarget(_ target: TourTarget, visible: Bool = true) -> some View {
+        transformAnchorPreference(key: TourAnchors.self, value: .bounds) { anchors, frame in
+            if visible { anchors[target] = frame }
+        }
+    }
+}
+
+/// All coordinates belong to the overlay, including when a display has a negative origin.
+struct TourPlacement {
+    let target: TourTarget
+    let ring: CGRect
+    let panel: CGRect
+    let below: Bool
+
+    static func resolve(_ step: WelcomeStep, anchors: [TourTarget: CGRect], size: CGSize) -> Self? {
+        let options: [TourTarget] = switch step {
+        case .intro: []
+        case .search: [.search]
+        case .pages: [.dots, .pages]
+        case .workshop: [.shelf, .settings]
+        }
+        let screen = CGRect(origin: .zero, size: size).insetBy(dx: 4, dy: 4)
+        for key in options {
+            guard let frame = anchors[key], !frame.isEmpty, screen.contains(frame) else { continue }
+            let ring = frame.insetBy(dx: -6, dy: -6).intersection(screen)
+            let below = ring.midY < size.height / 2
+            let width = min(392, size.width - 32)
+            let x = min(max(16, ring.midX - width / 2), size.width - width - 16)
+            let y = below ? ring.maxY + 36 : 16
+            let height = (below ? size.height - 16 : ring.minY - 36) - y
+            guard width > 0, height > 130 else { continue }
+            return Self(target: key, ring: ring,
+                        panel: CGRect(x: x, y: y, width: width, height: height), below: below)
+        }
+        return nil
+    }
+}
+
+private struct TourShade: Shape {
+    let ring: CGRect
+    func path(in rect: CGRect) -> Path {
+        var path = Path(rect)
+        let radius = min(23, ring.height / 2)
+        path.addRoundedRect(in: ring, cornerSize: CGSize(width: radius, height: radius), style: .circular)
+        return path
+    }
+}
+
 struct WelcomeCard: View {
     @ObservedObject var state: AppState
+    let targets: [TourTarget: CGRect]
+    var icon: NSImage?
     @Environment(\.setkaPalette) private var theme
+    @AccessibilityFocusState private var focusedStep: WelcomeStep?
 
     var body: some View {
         GeometryReader { proxy in
+            let layout = TourPlacement.resolve(state.welcomeStep, anchors: targets, size: proxy.size)
             ZStack {
-                Color.black.opacity(0.62)
-                    .contentShape(Rectangle())
-                    .onTapGesture { state.closeWelcome() }
-                    .accessibilityHidden(true)
-                ViewThatFits(in: .vertical) {
-                    contents.fixedSize(horizontal: false, vertical: true)
-                    ScrollView { contents }
+                if let layout {
+                    TourShade(ring: layout.ring)
+                        .fill(.black.opacity(0.65), style: FillStyle(eoFill: true))
+                        .accessibilityHidden(true)
+                    Path(roundedRect: layout.ring, cornerRadius: min(23, layout.ring.height / 2), style: .circular)
+                        .stroke(theme.accent, lineWidth: 2)
+                        .accessibilityHidden(true)
+                    if layout.target == .shelf, let button = targets[.shelfPrompt] {
+                        // Only the copy action crosses the modal boundary. Keep app icons inert.
+                        AgentPromptButton()
+                            .frame(width: button.width, height: button.height)
+                            .position(x: button.midX, y: button.midY)
+                    }
+                    Image(systemName: layout.below ? "arrow.up" : "arrow.down")
+                        .font(.system(size: 20, weight: .semibold))
+                        .foregroundStyle(theme.accent)
+                        .position(x: pointerX(for: layout),
+                                  y: layout.below ? layout.ring.maxY + 18 : layout.ring.minY - 18)
+                        .accessibilityHidden(true)
+                    panel(target: layout.target)
+                        .frame(width: layout.panel.width, height: layout.panel.height,
+                               alignment: layout.below ? .top : .bottom)
+                        .position(x: layout.panel.midX, y: layout.panel.midY)
+                } else {
+                    Color.black.opacity(0.62).accessibilityHidden(true)
+                    panel(target: nil)
+                        .frame(width: min(458, max(0, proxy.size.width - 36)))
+                        .padding(.vertical, 16)
                 }
-                .frame(width: min(516, max(0, proxy.size.width - 36)))
-                .background(theme.panel)
-                .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 26, style: .continuous)
-                    .strokeBorder(theme.accent.opacity(0.2)))
-                .shadow(color: .black.opacity(0.34), radius: 25, y: 12)
-                .padding(.vertical, 18)
             }
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Знакомство с Сеткой")
+        .onChange(of: state.welcomeStep, initial: true) { _, step in focusedStep = step }
     }
 
-    private var contents: some View {
-        VStack(alignment: .leading, spacing: 20) {
+    private func pointerX(for layout: TourPlacement) -> CGFloat {
+        guard layout.target == .shelf, let copy = targets[.shelfPrompt] else { return layout.ring.midX }
+        return min(layout.panel.maxX - 30, max(layout.panel.minX + 30, copy.midX))
+    }
+
+    private func panel(target: TourTarget?) -> some View {
+        ViewThatFits(in: .vertical) {
+            content(target: target).fixedSize(horizontal: false, vertical: true)
+            ScrollView { content(target: target) }
+        }
+        .background(theme.panel)
+        .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous)
+            .strokeBorder(theme.accent.opacity(0.28)))
+        .shadow(color: .black.opacity(0.35), radius: 22, y: 8)
+    }
+
+    private func content(target: TourTarget?) -> some View {
+        let step = state.welcomeStep
+        let final = step == .workshop
+        let number = "Шаг \(step.rawValue) из 3"
+        return VStack(alignment: .leading, spacing: 16) {
             HStack {
-                mark
+                if step == .intro {
+                    SetkaBadge(icon: icon)
+                } else {
+                    HStack(spacing: 5) {
+                        ForEach(1...3, id: \.self) { i in
+                            Capsule().fill(theme.accent.opacity(i <= step.rawValue ? 1 : 0.22))
+                                .frame(width: 17, height: 4)
+                        }
+                        Text(number).font(.ui(12, .medium)).foregroundStyle(theme.textDim).padding(.leading, 6)
+                    }.accessibilityHidden(true)
+                }
                 Spacer()
-                Button("Пропустить") { state.closeWelcome() }
-                    .font(.ui(13, .medium))
-                    .foregroundStyle(theme.textDim)
-                    .buttonStyle(.plain)
-                    .keyboardShortcut(.cancelAction)
-                    .help("Закрыть знакомство (Esc)")
+                if !final {
+                    Button("Пропустить") { state.closeWelcome() }
+                        .font(.ui(13, .medium)).foregroundStyle(theme.textDim)
+                        .buttonStyle(.plain)
+                        .help("Закрыть знакомство (Esc)")
+                }
             }
-            VStack(alignment: .leading, spacing: 6) {
-                Text("Добро пожаловать в Сетку")
-                    .font(.display(31, .medium))
-                    .foregroundStyle(theme.text)
+            VStack(alignment: .leading, spacing: 8) {
+                Text(title)
+                    .font(.ui(step == .intro ? 26 : 21, .semibold)).foregroundStyle(theme.text)
+                    .accessibilityLabel(step == .intro ? title : "\(number). \(title)")
                     .accessibilityAddTraits(.isHeader)
-                Text("Открывай Сетку из Dock. Чтобы добавить приложение, помести его в папку «Программы».")
-                    .font(.ui(14))
-                    .foregroundStyle(theme.textDim)
-                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityFocused($focusedStep, equals: step)
+                switch step {
+                case .intro:
+                    paragraph("Открывай Сетку из Dock. " + SetkaIntroduction.add)
+                    paragraph("За три шага покажу поиск, страницы и полку для твоих проектов. Попробовать их можно сразу после показа.")
+                case .search:
+                    paragraph(SetkaIntroduction.search)
+                    paragraph("Щёлкать по полю поиска не нужно.")
+                case .pages:
+                    paragraph(target == .dots ? SetkaIntroduction.pages : SetkaIntroduction.pageManager)
+                    paragraph(SetkaIntroduction.folders)
+                case .workshop:
+                    paragraph(target == .shelf ? SetkaIntroduction.workshop : SetkaIntroduction.settings)
+                    workshopSwitch
+                }
             }
-            VStack(alignment: .leading, spacing: 14) {
-                tip("magnifyingglass", "Найди приложение", "Начни вводить название и нажми Enter.")
-                tip("folder", "Собери папку", "Перетащи значок на другой и немного подержи.")
-                tip("rectangle.stack", "Листай страницы", "Смахни вбок или нажми на точку под значками.")
-            }
-            workshop
-            HStack {
-                Label("Открыть снова в настройках по кнопке «?»", systemImage: "gearshape")
+            if step == .intro || final {
+                Text(SetkaIntroduction.replay)
                     .font(.ui(12)).foregroundStyle(theme.textDim)
                     .fixedSize(horizontal: false, vertical: true)
-                Spacer(minLength: 12)
-                Button { state.closeWelcome() } label: {
-                    Text(state.settingsPreview == nil ? "Начать" : "Готово")
-                        .font(.ui(14, .semibold))
-                        .padding(.horizontal, 22)
-                        .frame(height: 36)
-                        .foregroundStyle(theme.background)
-                        .background(theme.accent, in: Capsule())
-                        .contentShape(Capsule())
+            }
+            HStack(spacing: 10) {
+                if step != .intro {
+                    Button { state.previousWelcome() } label: {
+                        Label("Назад", systemImage: "chevron.left").font(.ui(13, .medium))
+                            .foregroundStyle(theme.text)
+                    }.buttonStyle(.plain)
+                }
+                Spacer(minLength: 0)
+                Button { state.advanceWelcome() } label: {
+                    HStack(spacing: 8) {
+                        Text(step == .intro ? "Показать за 3 шага" : final ? "Готово" : "Далее")
+                        if !final { Image(systemName: "chevron.right").font(.system(size: 11, weight: .bold)) }
+                    }
+                    .font(.ui(14, .semibold))
+                    .padding(.horizontal, 18)
+                    .frame(height: 36)
+                    .foregroundStyle(theme.background)
+                    .background(theme.accent, in: Capsule())
+                    .contentShape(Capsule())
                 }
                 .buttonStyle(.plain)
-                .keyboardShortcut(.defaultAction)
             }
         }
-        .padding(28)
+        .padding(step == .intro ? 24 : 20)
     }
 
-    private var mark: some View {
-        VStack(spacing: 3) {
-            ForEach(0..<3, id: \.self) { row in
-                HStack(spacing: 3) {
-                    ForEach(0..<3, id: \.self) { col in
-                        let center = row == 1 && col == 1
-                        RoundedRectangle(cornerRadius: 3.2, style: .continuous)
-                            .fill(center ? theme.accent : theme.champagne.opacity(0.34 + 0.12 * Double(row + col)))
-                            .frame(width: 11, height: 11)
-                    }
-                }
-            }
-        }
-        .accessibilityHidden(true)
-    }
-
-    private func tip(_ symbol: String, _ title: String, _ body: String) -> some View {
-        HStack(spacing: 14) {
-            Image(systemName: symbol)
-                .font(.system(size: 17, weight: .medium))
-                .foregroundStyle(theme.accent)
-                .frame(width: 28)
-                .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(.ui(14, .semibold)).foregroundStyle(theme.text)
-                Text(body).font(.ui(13)).foregroundStyle(theme.textDim)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
+    private var title: String {
+        switch state.welcomeStep {
+        case .intro: "Добро пожаловать в Сетку"
+        case .search: "Поиск приложений"
+        case .pages: "Страницы и папки"
+        case .workshop: "Полка «Мастерская»"
         }
     }
 
-    private var workshop: some View {
+    private func paragraph(_ text: String) -> some View {
+        Text(text).font(.ui(14)).lineSpacing(2).foregroundStyle(theme.textDim)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private var workshopSwitch: some View {
         VStack(alignment: .leading, spacing: 8) {
             Toggle(isOn: Binding(get: { state.settings.showWorkshop }, set: { enabled in
                 var settings = state.settings
                 settings.showWorkshop = enabled
                 state.applySettings(settings, persist: true)
             })) {
-                Text("Полка «Мастерская»")
-                    .font(.ui(15, .semibold))
-                    .foregroundStyle(theme.text)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                Text("Показывать полку").font(.ui(14, .semibold))
+                    .foregroundStyle(theme.text).frame(maxWidth: .infinity, alignment: .leading)
             }
             .toggleStyle(.switch)
-            Text(state.settings.showWorkshop
-                 ? (state.workshopApps.isEmpty
-                    ? "Место для своих сборок и веб-прототипов. Полка появится внизу, когда ты добавишь первый ярлык."
-                    : "Здесь собраны твои сборки и веб-прототипы. Если скрыть полку, ярлыки сохранятся.")
-                 : "Полка скрыта. Ярлыки сохранятся, и ты сможешь вернуть их в настройках.")
-                .font(.ui(13))
-                .foregroundStyle(theme.textDim)
-                .fixedSize(horizontal: false, vertical: true)
             if let error = state.persistenceError {
                 Text(error).font(.ui(12)).foregroundStyle(.orange)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            AgentPromptButton()
-            Text("Вставь текст в чат с агентом, у которого есть доступ к Mac.")
-                .font(.ui(12)).foregroundStyle(theme.textDim)
-                .fixedSize(horizontal: false, vertical: true)
+            if state.settings.showWorkshop && targets[.shelfPrompt] == nil { AgentPromptButton() }
         }
-        .padding(16)
-        .background(theme.accent.opacity(0.07), in: RoundedRectangle(cornerRadius: 16))
+        .padding(.top, 4)
     }
 }

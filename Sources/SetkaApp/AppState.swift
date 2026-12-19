@@ -2,6 +2,10 @@ import AppKit
 import SwiftUI
 import SetkaCore
 
+enum WelcomeStep: Int, CaseIterable {
+    case intro, search, pages, workshop
+}
+
 struct GridSettingsDraft: Equatable {
     var columns: Int
     var rows: Int
@@ -33,6 +37,10 @@ final class AppState: ObservableObject {
     private let welcomeDefaults: UserDefaults?
     private static let welcomeKey = "welcomeCompletedV1"
     @Published private(set) var showingWelcome = false
+    @Published private(set) var welcomeStep: WelcomeStep = .intro
+    @Published var showingInfo = false
+    private var modalKeyCodes: Set<UInt16> = []
+
     var workshopStorageReady: Bool {
         !settingsNeedsRecovery && !layoutNeedsRecovery && !layoutReloadInProgress
     }
@@ -45,15 +53,31 @@ final class AppState: ObservableObject {
     }
 
     func showWelcome() {
+        showingInfo = false
         guard !showingWelcome else { return }
         resetScrolling()
         showingWelcome = true
+    }
+
+    func advanceWelcome() {
+        guard showingWelcome else { return }
+        guard let next = WelcomeStep(rawValue: welcomeStep.rawValue + 1) else {
+            closeWelcome()
+            return
+        }
+        welcomeStep = next
+    }
+
+    func previousWelcome() {
+        guard showingWelcome, let previous = WelcomeStep(rawValue: welcomeStep.rawValue - 1) else { return }
+        welcomeStep = previous
     }
 
     func closeWelcome(completed: Bool = true) {
         guard showingWelcome else { return }
         if completed { welcomeDefaults?.set(true, forKey: Self.welcomeKey) }
         showingWelcome = false
+        welcomeStep = .intro
     }
 
     private let settingsStore: SettingsStore
@@ -218,6 +242,7 @@ final class AppState: ObservableObject {
     }
 
     func openSettingsPreview() {
+        showingInfo = false
         guard settingsPreview == nil else { return }
         openGroupID = nil
         showPageManager = false
@@ -785,7 +810,7 @@ final class AppState: ObservableObject {
     // MARK: - Запуск
 
     func launch(_ item: AppItem) {
-        guard !showingWelcome else { return }
+        guard !showingWelcome, !showingInfo else { return }
         launchRevision &+= 1
         let request = launchRevision
         launchError = nil
@@ -853,6 +878,7 @@ final class AppState: ObservableObject {
         // A late completion must not hide a newly opened grid.
         launchRevision &+= 1
         launchError = nil
+        showingInfo = false
         resetScrolling()
         searchQuery = ""
         selectedID = nil
@@ -868,6 +894,8 @@ final class AppState: ObservableObject {
     func handleEscape() {
         if showingWelcome {
             closeWelcome()
+        } else if showingInfo {
+            showingInfo = false
         } else if settingsPreview != nil {
             closeSettingsPreview()
         } else if folderDropPrompt != nil {
@@ -886,10 +914,27 @@ final class AppState: ObservableObject {
 
     /// true — событие обработано и дальше не идёт.
     func handleKey(_ event: NSEvent) -> Bool {
-        if showingWelcome {
-            if event.keyCode == 53 { closeWelcome(); return true }
-            // Let the card handle tab, space and return. Never forward to the grid.
-            return false
+        guard event.type == .keyDown else { return false }
+        // The panel monitors keyDown only. Holding Return on the last step must
+        // not launch a grid item when the card disappears. A fresh press ends
+        // the suppression for that key, even if other keys were pressed.
+        if event.isARepeat {
+            if modalKeyCodes.contains(event.keyCode) { return true }
+        } else {
+            modalKeyCodes.remove(event.keyCode)
+        }
+        if showingWelcome || showingInfo {
+            guard event.modifierFlags.isDisjoint(with: [.command, .control, .option]) else { return false }
+            modalKeyCodes.insert(event.keyCode)
+            guard !event.isARepeat else { return true }
+            switch event.keyCode {
+            case 53: handleEscape()
+            case 36, 76, 124: advanceWelcome()
+            case 123: previousWelcome()
+            case 48, 49: return false // Tab and Space belong to the card's controls.
+            default: break
+            }
+            return true
         }
         if settingsPreview != nil {
             guard event.keyCode == 53 else { return false }
@@ -989,6 +1034,7 @@ final class AppState: ObservableObject {
 
     @discardableResult
     func handleScroll(_ event: NSEvent) -> Bool {
+        if showingInfo { return true }
         guard !showingWelcome else { return false }
         guard settingsPreview == nil, openGroupID == nil, folderDropPrompt == nil else { return false }
         if showPageManager && textEditingIsActive { return true }

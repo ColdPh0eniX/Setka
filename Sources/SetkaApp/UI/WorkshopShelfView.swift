@@ -15,8 +15,9 @@ struct WorkshopShelfView: View {
                              previewingGridSettings: state.settingsPreview != nil,
                              loadsRuntimeFacts: state.overlayIsVisible,
                              reduceMotion: settings.reduceMotion,
-                             interactive: state.overlayIsVisible && !state.showPageManager && !state.showingWelcome
+                             interactive: state.overlayIsVisible && !state.showPageManager && !state.showingWelcome && !state.showingInfo
                                  && state.openGroupID == nil && state.folderDropPrompt == nil,
+                             tourCopiesPrompt: state.showingWelcome && state.welcomeStep == .workshop,
                              frameChanged: { DragController.shared.shelfFrame = $0 })
     }
 }
@@ -39,6 +40,59 @@ struct WorkshopShelfMetrics: Equatable {
     }
 }
 
+struct EmptyWorkshopShelf: View {
+    static let standardHeight: CGFloat = 78
+    var tourCopiesPrompt = false
+
+    private var prompt: some View {
+        AgentPromptButton()
+            .opacity(tourCopiesPrompt ? 0 : 1)
+            .tourTarget(.shelfPrompt)
+    }
+    @Environment(\.setkaPalette) private var theme
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 14) {
+                Image(systemName: "tray")
+                    .font(.system(size: 19, weight: .medium))
+                    .foregroundStyle(theme.accent)
+                    .frame(width: 38, height: 38)
+                    .background(theme.accent.opacity(0.10), in: RoundedRectangle(cornerRadius: 12))
+                    .accessibilityHidden(true)
+                instructions(alignment: .leading)
+                prompt.padding(.leading, 6)
+            }
+            .fixedSize()
+            VStack(spacing: 10) {
+                instructions(alignment: .center)
+                prompt
+            }
+            .multilineTextAlignment(.center)
+            .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(.horizontal, 18)
+        .padding(.vertical, 12)
+        .frame(minHeight: Self.standardHeight)
+        // A click in the space around the button must not dismiss the grid.
+        .background {
+            Color.clear.contentShape(Rectangle()).onTapGesture {}.accessibilityHidden(true)
+        }
+    }
+
+    private func instructions(alignment: HorizontalAlignment) -> some View {
+        VStack(alignment: alignment, spacing: 4) {
+            Text("На полке пока нет приложений")
+                .font(.ui(14, .semibold))
+                .foregroundStyle(theme.text)
+            Text("Скопируй текст, вставь в чат с агентом и назови приложение.")
+                .font(.ui(12.5))
+                .foregroundStyle(theme.textDim)
+        }
+        .accessibilityElement(children: .combine)
+    }
+}
+
 /// Data-driven content can be rendered with synthetic entries without AppState.
 struct WorkshopShelfContent: View {
     let items: [AppItem]
@@ -50,66 +104,79 @@ struct WorkshopShelfContent: View {
     var snapshotContentOnly = false
     var reduceMotion = false
     var interactive = true
+    var tourCopiesPrompt = false
     @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
     @State private var lens = ShelfLens()
     var frameChanged: (CGRect) -> Void = { _ in }
     @Environment(\.setkaPalette) private var theme
 
     var body: some View {
-        if !items.isEmpty {
-            let visible = WorkshopPresentation.visible(items)
-            let metrics = WorkshopShelfMetrics(side: iconSize)
-            let geometry = ShelfLensGeometry(metrics: metrics, count: visible.count)
-            let orchestra = theme == .orchestra
-            let headroom = orchestra ? ShelfLensGeometry.headroom : 0
-            let enabled = orchestra && interactive && !previewingGridSettings
-                && !reduceMotion && !systemReduceMotion
-            let shape = RoundedRectangle(cornerRadius: 18, style: .continuous)
-            Group {
-                if snapshotContentOnly {
-                    HStack(spacing: metrics.spacing) { cells(visible, geometry, enabled) }
-                        .padding(.horizontal, ShelfLensGeometry.inset)
-                } else {
-                    ScrollView(.horizontal) {
-                        LazyHStack(spacing: metrics.spacing) { cells(visible, geometry, enabled) }
-                            .padding(.vertical, metrics.verticalInset)
-                            .padding(.horizontal, ShelfLensGeometry.inset)
-                    }
-                    .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
-                    .workshopWheelScrolling { x in lens.scrolled(to: x, in: geometry) }
-                }
+        let orchestra = theme == .orchestra
+        let headroom = orchestra && !items.isEmpty ? ShelfLensGeometry.headroom : 0
+        let shape = RoundedRectangle(cornerRadius: 18, style: .continuous)
+        // Keep one frame observer when the first shortcut appears or the last one goes away.
+        ZStack {
+            if items.isEmpty {
+                EmptyWorkshopShelf(tourCopiesPrompt: tourCopiesPrompt)
+                    .disabled(!interactive || previewingGridSettings)
+            } else {
+                populatedShelf(headroom: headroom)
             }
-            .frame(maxWidth: metrics.rowWidth(count: visible.count) + 2 * ShelfLensGeometry.inset)
-            .frame(height: metrics.height + headroom)
-            .background {
-                shape.fill(theme.panel)
-                    .overlay {
-                        if orchestra {
-                            shape.fill(LinearGradient(colors: [theme.accent.opacity(0.055), .clear],
-                                                      startPoint: .top, endPoint: .bottom))
-                        }
-                    }
-                    .overlay(shape.strokeBorder(theme.border, lineWidth: 1))
-                    .padding(.top, headroom)
-                    .allowsHitTesting(false)
-            }
-            .onContinuousHover { phase in
-                if enabled { lens.hover(phase, in: geometry) }
-            }
-            .onChange(of: enabled) { lens.end() }
-            .onChange(of: geometry) { lens.end() }
-            .accessibilityElement(children: .contain)
-            .accessibilityLabel("Полка приложений")
-            // Only the visible strip consumes wheel events. The margins still turn pages.
-            .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .named("root")) }) {
-                frameChanged($0)
-            }
-            .onDisappear { lens.end(); frameChanged(.zero) }
-            .padding(.top, -headroom)
-            // Keep the corner controls clear on long, scrolling shelves.
-            .padding(.horizontal, 76)
-            .frame(maxWidth: .infinity)
         }
+        .background {
+            shape.fill(theme.panel)
+                .overlay {
+                    if orchestra {
+                        shape.fill(LinearGradient(colors: [theme.accent.opacity(0.055), .clear],
+                                                  startPoint: .top, endPoint: .bottom))
+                    }
+                }
+                .overlay(shape.strokeBorder(theme.border, lineWidth: 1))
+                .padding(.top, headroom)
+                .allowsHitTesting(false)
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Полка приложений")
+        // Only the visible strip consumes wheel events. The margins still turn pages.
+        .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .named("root")) }) {
+            frameChanged($0)
+        }
+        .tourTarget(.shelf)
+        .onDisappear { frameChanged(.zero) }
+        .padding(.top, -headroom)
+        // Keep the corner controls clear on long, scrolling shelves.
+        .padding(.horizontal, 76)
+        .frame(maxWidth: .infinity)
+    }
+
+    private func populatedShelf(headroom: CGFloat) -> some View {
+        let visible = WorkshopPresentation.visible(items)
+        let metrics = WorkshopShelfMetrics(side: iconSize)
+        let geometry = ShelfLensGeometry(metrics: metrics, count: visible.count)
+        let enabled = theme == .orchestra && interactive && !previewingGridSettings
+            && !reduceMotion && !systemReduceMotion
+        return Group {
+            if snapshotContentOnly {
+                HStack(spacing: metrics.spacing) { cells(visible, geometry, enabled) }
+                    .padding(.horizontal, ShelfLensGeometry.inset)
+            } else {
+                ScrollView(.horizontal) {
+                    LazyHStack(spacing: metrics.spacing) { cells(visible, geometry, enabled) }
+                        .padding(.vertical, metrics.verticalInset)
+                        .padding(.horizontal, ShelfLensGeometry.inset)
+                }
+                .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
+                .workshopWheelScrolling { x in lens.scrolled(to: x, in: geometry) }
+            }
+        }
+        .frame(maxWidth: metrics.rowWidth(count: visible.count) + 2 * ShelfLensGeometry.inset)
+        .frame(height: metrics.height + headroom)
+        .onContinuousHover { phase in
+            if enabled { lens.hover(phase, in: geometry) }
+        }
+        .onChange(of: enabled) { lens.end() }
+        .onChange(of: geometry) { lens.end() }
+        .onDisappear { lens.end() }
     }
 
     private func cells(_ items: [AppItem], _ geometry: ShelfLensGeometry, _ enabled: Bool) -> some View {

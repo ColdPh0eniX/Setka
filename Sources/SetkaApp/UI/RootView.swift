@@ -7,15 +7,31 @@ struct RootView: View {
 
     var body: some View {
         let palette = Theme.palette(for: state.settings.appearance)
-        ZStack {
-            GridOverlay()
-                .disabled(state.showingWelcome)
-                .allowsHitTesting(!state.showingWelcome)
-                .accessibilityHidden(state.showingWelcome)
-            if state.showingWelcome && state.overlayIsVisible {
-                WelcomeCard(state: state)
+        let modal = state.showingWelcome || state.showingInfo
+        GridOverlay()
+            .disabled(modal)
+            .allowsHitTesting(!modal)
+            .accessibilityHidden(modal)
+            .overlayPreferenceValue(TourAnchors.self) { anchors in
+                if state.showingWelcome && state.overlayIsVisible {
+                    GeometryReader { proxy in
+                        WelcomeCard(state: state, targets: anchors.mapValues { proxy[$0] })
+                    }
+                }
             }
-        }
+            .overlay(alignment: .bottomLeading) {
+                if state.showingInfo && state.overlayIsVisible {
+                    ZStack(alignment: .bottomLeading) {
+                        Color.black.opacity(0.38)
+                            .contentShape(Rectangle())
+                            .onTapGesture { state.showingInfo = false }
+                            .accessibilityHidden(true)
+                        InfoCard(showTour: state.showWelcome, close: { state.showingInfo = false })
+                            .fixedSize(horizontal: false, vertical: true)
+                            .padding(24)
+                    }
+                }
+            }
             .environment(\.setkaPalette, palette)
             .tint(palette.accent)
             .environment(\.colorScheme, .dark)
@@ -27,7 +43,6 @@ private struct GridOverlay: View {
     @ObservedObject private var state = AppState.shared
     @ObservedObject private var drag = DragController.shared
     @State private var isPanningPages = false
-    @State private var showInfo = false
     @ObservedObject private var updates = BetaUpdates.shared
 
     var body: some View {
@@ -46,7 +61,8 @@ private struct GridOverlay: View {
             $0.pages.indices.contains(page) ? $0.pages[page].name : nil
         } ?? (previewing ? nil : state.currentPageName)
         let panelWidth = min(max(0, viewport.size.width - 40), min(408, max(344, viewport.size.width * 0.31)))
-        let hasShelf = settings.showWorkshop && !state.workshopApps.isEmpty
+        let hasShelf = settings.showWorkshop
+        let emptyShelf = state.workshopApps.isEmpty
         let isCovered = previewing || state.showPageManager
         ZStack {
             BackgroundView()
@@ -75,6 +91,7 @@ private struct GridOverlay: View {
                     .opacity(previewing ? 0 : 1)
                 }
                 SearchBarView()
+                    .tourTarget(.search)
                     .disabled(previewing)
                     .padding(.top, 48)
                     .padding(.bottom, 10)
@@ -103,10 +120,11 @@ private struct GridOverlay: View {
 
                 PageDotsView(count: pages.count, page: page, reduceMotion: settings.reduceMotion,
                              choose: { state.goToPage($0) })
+                    .tourTarget(.dots, visible: pages.count > 1)
                     .padding(.top, 8)
                     .padding(.bottom, hasShelf ? 10 : 28)
                     // Leave the enlarged artwork clear of the dots without moving the grid.
-                    .offset(y: hasShelf && theme == .orchestra ? -ShelfLensGeometry.headroom / 2 : 0)
+                    .offset(y: hasShelf && !emptyShelf && theme == .orchestra ? -ShelfLensGeometry.headroom / 2 : 0)
 
                 if hasShelf {
                     WorkshopShelfView(iconLimit: ResponsiveIconLayout.shelfLimit(viewport: viewport.size))
@@ -147,7 +165,7 @@ private struct GridOverlay: View {
 
             // Шестерёнка настроек в правом верхнем углу;
             // слева — признак включённого режима 2 (одна деталь, без анимации).
-            if !isCovered, state.openGroupID == nil, state.folderDropPrompt == nil {
+            if !isCovered || state.showingWelcome, state.openGroupID == nil, state.folderDropPrompt == nil {
                 VStack {
                     HStack {
                         if state.controlMode {
@@ -157,7 +175,6 @@ private struct GridOverlay: View {
                         }
                         Spacer()
                         CornerButton(symbol: "gearshape", label: "Настройки") {
-                            showInfo = false
                             OverlayController.shared.openSettings()
                         }
                         .overlay(alignment: .topTrailing) {
@@ -166,6 +183,7 @@ private struct GridOverlay: View {
                                     .allowsHitTesting(false)
                             }
                         }
+                        .tourTarget(.settings)
                         .accessibilityValue(updates.offer == nil ? "" : "Доступно обновление")
                         .padding(.top, 44)
                         .padding(.trailing, 28)
@@ -178,16 +196,15 @@ private struct GridOverlay: View {
                     Spacer()
                     HStack {
                         CornerButton(symbol: "info", label: "О Сетке") {
-                            showInfo.toggle()
-                        }
-                        .popover(isPresented: $showInfo, arrowEdge: .top) {
-                            InfoPopover()
+                            state.resetScrolling()
+                            state.showingInfo = true
                         }
                         .padding(.leading, 28)
                         Spacer()
                         CornerButton(symbol: "rectangle.stack", label: "Страницы") {
                             state.showPageManager.toggle()
                         }
+                        .tourTarget(.pages)
                         .padding(.trailing, 28)
                     }
                     .padding(.bottom, 28)
@@ -240,13 +257,16 @@ private struct GridOverlay: View {
                         }
                         .padding(.trailing, 20)
                 }
+                .opacity(state.showingWelcome ? 0 : 1)
+                .allowsHitTesting(!state.showingWelcome)
+                .accessibilityHidden(state.showingWelcome)
             }
         }
         .environment(\.gridIconLimit, ResponsiveIconLayout.side(
             viewport: viewport.size, configured: CGFloat(settings.iconSize),
             columns: settings.columns, rows: settings.rows,
             hasShelf: hasShelf, hasError: state.persistenceError != nil,
-            shelfSize: CGFloat(settings.workshopIconSize)))
+            shelfSize: emptyShelf ? EmptyWorkshopShelf.standardHeight - 50 : CGFloat(settings.workshopIconSize)))
         .coordinateSpace(name: "root")
         // Жест переноса живёт на корневом слое: он не умирает, когда иконка
         // исчезает из иерархии (смыкание ряда, перелистывание страниц).
@@ -277,11 +297,8 @@ private struct GridOverlay: View {
         DragGesture(minimumDistance: 6, coordinateSpace: .named("root"))
             .onChanged { value in
                 guard state.overlayIsVisible, state.settingsPreview == nil, !state.showPageManager else { return }
-                // Жест начался на полке мастерской — не наш: оттуда ничего
-                // не таскают, и страницы ею не листают. Проверка пустоты полки
-                // тут не лишняя: если рамка вдруг осталась от прошлой полки,
-                // она не должна глотать жесты по сетке.
-                if !drag.isDragging, !isPanningPages, state.settings.showWorkshop, !state.workshopApps.isEmpty,
+                // За жесты на полке отвечает сама полка, в том числе до первого ярлыка.
+                if !drag.isDragging, !isPanningPages, state.settings.showWorkshop,
                    drag.shelfFrame.contains(value.startLocation) { return }
                 if drag.isDragging {
                     drag.update(location: value.location)
@@ -431,41 +448,6 @@ private struct ControlModeMark: View {
         .background(Capsule().fill(theme.surface.opacity(0.85)))
         .overlay(Capsule().strokeBorder(theme.line, lineWidth: 1))
         .allowsHitTesting(false)
-    }
-}
-
-/// О программе: автор, назначение, ссылка на сайт.
-private struct InfoPopover: View {
-    @Environment(\.setkaPalette) private var theme
-
-    var body: some View {
-        VStack(spacing: 10) {
-            Text("Сетка")
-                .font(.display(21, .semibold))
-                .foregroundStyle(theme.text)
-
-            Text("Версия \(BetaUpdates.installedVersion)")
-                .font(.ui(11.5))
-                .foregroundStyle(theme.textDim)
-
-            Rectangle()
-                .fill(theme.accent.opacity(0.55))
-                .frame(width: 36, height: 1)
-                .padding(.vertical, 4)
-
-            Text("Разработал Антон Грушин")
-                .font(.ui(12.5))
-                .foregroundStyle(theme.text.opacity(0.9))
-                .multilineTextAlignment(.center)
-                .fixedSize(horizontal: false, vertical: true)
-
-            Link("lanaorchestra.com", destination: URL(string: "https://lanaorchestra.com")!)
-                .font(.ui(13, .medium))
-                .foregroundStyle(theme.accent)
-        }
-        .padding(20)
-        .frame(width: 250)
-        .background(theme.surface)
     }
 }
 

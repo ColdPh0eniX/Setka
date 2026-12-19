@@ -131,6 +131,7 @@ final class OverlayController: NSObject, NSWindowDelegate {
         // repeated edge flips immediately, without committing the drop.
         if DragController.shared.isDragging { DragController.shared.cancel() }
         AppState.shared.resetScrolling()
+        AppState.shared.showingInfo = false
         AppState.shared.closeWelcome(completed: false)
         AppState.shared.closeSettingsPreview()
         AppState.shared.overlayIsVisible = false
@@ -266,7 +267,7 @@ final class OverlayController: NSObject, NSWindowDelegate {
                   event.window === panel else { return event }
             if event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command,
                event.charactersIgnoringModifiers == "," {
-                self.openSettings()
+                if !AppState.shared.showingWelcome { self.openSettings() }
                 return nil
             }
             return AppState.shared.handleKey(event) ? nil : event

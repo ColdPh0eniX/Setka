@@ -55,7 +55,7 @@ struct SearchBarView: View {
         )
         .contentShape(Capsule())
         .onTapGesture { focused = true }
-        .onChange(of: state.overlayIsVisible && !state.showingWelcome &&
+        .onChange(of: state.overlayIsVisible && !state.showingWelcome && !state.showingInfo &&
                   !state.showPageManager && state.settingsPreview == nil, initial: true) { _, available in
             focused = available
         }

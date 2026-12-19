@@ -19,6 +19,8 @@ setka — управление Сеткой из терминала.
   undo [id]         откатить последнюю изменяющую операцию
                     (id — идентификатор записи журнала, если она последняя)
   check-updates [--beta]  проверить релизы или бета-выпуски на GitHub без установки
+  tour              прочитать подсказки из обучения без запуска Сетки
+  about             прочитать сведения о Сетке и мастерской без запуска Сетки
   agent-prompt      инструкция для агента без запуска Сетки
   workshop status   состояние полки, число выбранных карточек и доступ агента (JSON)
   workshop on|off [--dry-run] --reason "зачем"
@@ -52,9 +54,16 @@ guard let first = arguments.first, first != "help", first != "--help", first != 
     exit(arguments.isEmpty ? 1 : 0)
 }
 
-if first == "agent-prompt" {
-    guard arguments.count == 1 else { fail("Использование: setka agent-prompt") }
-    print(WorkshopGuide.agentPrompt)
+// Local text only. Reject extra arguments before processing shared IPC flags.
+let localText: String? = switch first {
+case "tour": SetkaIntroduction.tourText
+case "about": SetkaIntroduction.aboutText
+case "agent-prompt": WorkshopGuide.agentPrompt
+default: nil
+}
+if let localText {
+    guard arguments.count == 1 else { fail("Использование: setka \(first)") }
+    print(localText)
     exit(0)
 }
 
