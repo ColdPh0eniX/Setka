@@ -10,6 +10,7 @@ struct SettingsView: View {
     @State private var confirmRebuild: RebuildKind?
     @State private var saveFailed = false
     @State private var detailed = false
+    @State var editingTheme = false
 
     private enum RebuildKind {
         case alphabetical, categories
@@ -23,18 +24,31 @@ struct SettingsView: View {
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            header
-            Divider()
-            if detailed {
-                detailedForm
-                    .task(id: state.journalRevision) { await state.loadReceipts() }
-            } else {
-                settingsForm
-            }
-            if state.hasGridSettingsChanges || state.persistenceError != nil || saveFailed {
+        ZStack {
+            // Keep the main form at its scroll position behind the editor.
+            VStack(spacing: 0) {
+                header
                 Divider()
-                footer
+                if detailed {
+                    detailedForm
+                        .task(id: state.journalRevision) { await state.loadReceipts() }
+                } else {
+                    settingsForm
+                }
+                if state.hasGridSettingsChanges || state.persistenceError != nil || saveFailed {
+                    Divider()
+                    footer
+                }
+            }
+            .disabled(editingTheme)
+            .allowsHitTesting(!editingTheme)
+            .accessibilityHidden(editingTheme)
+            .opacity(editingTheme ? 0 : 1)
+            if editingTheme {
+                ThemeEditor(state: state) {
+                    state.previewTheme(nil)
+                    editingTheme = false
+                }
             }
         }
         .environment(\.colorScheme, .dark)
@@ -43,7 +57,7 @@ struct SettingsView: View {
         .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous)
             .strokeBorder(theme.border, lineWidth: 1).allowsHitTesting(false))
-        .shadow(color: .black.opacity(0.35), radius: 16, y: 6)
+        .shadow(color: theme.shadow(0.35), radius: 16, y: 6)
     }
 
     private var header: some View {
@@ -108,7 +122,7 @@ struct SettingsView: View {
                 } label: {
                     Text("Применить")
                         .font(.ui(12, .semibold))
-                        .foregroundStyle(theme.background)
+                        .foregroundStyle(theme.onAccent)
                         .padding(.horizontal, 12).frame(height: 27)
                         .background(theme.accent, in: RoundedRectangle(cornerRadius: 8))
                         .contentShape(Rectangle())
@@ -139,6 +153,29 @@ struct SettingsView: View {
                     themeButton(.graphite, label: "Графит")
                     themeButton(.orchestra, label: "Лана Оркестра")
                 }
+                Button { editingTheme = true } label: {
+                    HStack(spacing: 8) {
+                        Text("Цвета и тени")
+                        Spacer()
+                        if state.settings.customTheme != nil {
+                            Text("Свои").font(.ui(12)).foregroundStyle(theme.textDim)
+                        }
+                        HStack(spacing: -3) {
+                            let colors = [theme.accent, theme.surface, theme.text]
+                            ForEach(colors.indices, id: \.self) { i in
+                                Circle().fill(colors[i])
+                                    .overlay(Circle().strokeBorder(theme.line))
+                                    .frame(width: 14, height: 14)
+                            }
+                        }
+                        .accessibilityHidden(true)
+                        Image(systemName: "chevron.right").foregroundStyle(theme.textDim)
+                    }
+                    .frame(minHeight: 24)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityHint("Настроить тему с предпросмотром")
                 Picker("Фон", selection: backgroundKindBinding) {
                     Text("Градиент").tag(BackgroundKind.gradient)
                     Text("Изображение").tag(BackgroundKind.image)
@@ -167,9 +204,13 @@ struct SettingsView: View {
 
     private func themeButton(_ appearance: AppSettings.Appearance, label: String) -> some View {
         let sample = Theme.palette(for: appearance)
-        let selected = state.settings.appearance == appearance
+        let selected = state.settings.appearance == appearance && state.settings.customTheme == nil
         return Button {
-            binding(\.appearance).wrappedValue = appearance
+            state.previewTheme(nil)
+            var next = state.settings
+            next.appearance = appearance
+            next.customTheme = nil
+            state.applySettings(next, persist: true)
         } label: {
             HStack(spacing: 6) {
                 Image(systemName: selected ? "checkmark.circle.fill" : "circle.fill")
@@ -190,7 +231,9 @@ struct SettingsView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .help("Применить тему «\(label)» и её штатные цвета")
         .accessibilityLabel("Тема \(label)")
+        .accessibilityHint("Применить сразу и сбросить свои цвета и тени")
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
@@ -234,8 +277,8 @@ struct SettingsView: View {
             Section("Управление агентом") {
                 Toggle("Лана за пультом", isOn: controlModeBinding)
                 Text(state.controlMode
-                     ? "Агент может показывать и скрывать полку, обновлять список приложений, менять настройки и раскладку."
-                     : "Включи, чтобы агент мог показывать и скрывать полку. Он также сможет обновлять список приложений, менять настройки и раскладку.")
+                     ? "Агент может управлять полкой, обновлять список приложений, менять тему, другие настройки и раскладку. Чтобы он сохранил тему, закрой настройки."
+                     : "Включи, чтобы разрешить агенту управлять полкой, обновлять список приложений, менять тему, другие настройки и раскладку.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
 

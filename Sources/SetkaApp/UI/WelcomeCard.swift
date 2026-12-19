@@ -168,7 +168,7 @@ struct WelcomeCard: View {
         .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous)
             .strokeBorder(theme.accent.opacity(0.28)))
-        .shadow(color: .black.opacity(0.35), radius: 22, y: 8)
+        .shadow(color: theme.shadow(0.35), radius: 22, y: 8)
     }
 
     private func content(target: TourTarget?) -> some View {
@@ -238,7 +238,7 @@ struct WelcomeCard: View {
                     .font(.ui(14, .semibold))
                     .padding(.horizontal, 18)
                     .frame(height: 36)
-                    .foregroundStyle(theme.background)
+                    .foregroundStyle(theme.onAccent)
                     .background(theme.accent, in: Capsule())
                     .contentShape(Capsule())
                 }

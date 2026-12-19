@@ -13,6 +13,7 @@ public enum SetkaIntroduction {
     \(principle)
     \(copyright)
     https://\(site)/
+    Для личного некоммерческого использования. Условия в Contents/Resources/LICENSE.
     """
 
     public static let add = "Помести приложение в папку «Программы», и оно появится в Сетке."

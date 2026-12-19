@@ -35,7 +35,10 @@ cp "$BIN/setka-cli" "$BUNDLE/Contents/MacOS/setka-cli"
 [[ -d "$BIN/Setka_SetkaApp.bundle" ]] || { echo 'SwiftPM resource bundle is missing' >&2; exit 1; }
 cp -R "$BIN/Setka_SetkaApp.bundle" "$BUNDLE/Contents/Resources/"
 cp "$ROOT/Support/Info.plist" "$BUNDLE/Contents/Info.plist"
-cp "$ROOT/GUIDE.md" "$ROOT/WORKSHOP_STANDARD.md" "$ROOT/THIRD_PARTY.md" "$BUNDLE/Contents/Resources/"
+for doc in LICENSE README.md AGENTS.md GUIDE.md WORKSHOP_STANDARD.md THIRD_PARTY.md PUBLICATION.md EXPERIENCE.md; do
+  [[ -s "$ROOT/$doc" && ! -L "$ROOT/$doc" ]] || { echo "Missing or linked document: $doc" >&2; exit 1; }
+  cp "$ROOT/$doc" "$BUNDLE/Contents/Resources/$doc"
+done
 # Keep the physical package name stable. The brand stays the same in both locales.
 for locale in ru en; do
   loc="$BUNDLE/Contents/Resources/$locale.lproj"

@@ -38,6 +38,8 @@ public struct Settings: Codable, Equatable, Sendable {
     }
 
     public var appearance: Appearance
+    public var customTheme: ThemeStyle?
+    public var themeStyle: ThemeStyle { customTheme ?? .preset(appearance) }
     public var workshopIconSize: Double
     public var columns: Int
     public var rows: Int
@@ -86,7 +88,7 @@ public struct Settings: Codable, Equatable, Sendable {
     // файл со старым ключом разбирается без ошибки и ничего не сбрасывает.
     private enum CodingKeys: String, CodingKey {
         case columns, rows, iconSize, background, reduceMotion, showMenuBarIcon,
-             groupMiniGrid, edgeFlipDelay, homePage, showWorkshop, appearance, workshopIconSize
+             groupMiniGrid, edgeFlipDelay, homePage, showWorkshop, appearance, workshopIconSize, customTheme
     }
 
     public init(from decoder: Decoder) throws {
@@ -94,6 +96,10 @@ public struct Settings: Codable, Equatable, Sendable {
         let defaults = Settings()
         appearance = try c.decodeIfPresent(String.self, forKey: .appearance)
             .flatMap(Appearance.init(rawValue:)) ?? defaults.appearance
+        // A bad palette in a manually edited file must not discard the grid.
+        if let style = try? c.decode(ThemeStyle.self, forKey: .customTheme), style.validationError == nil {
+            customTheme = style.normalized
+        }
         workshopIconSize = try c.decodeIfPresent(Double.self, forKey: .workshopIconSize)
             ?? defaults.workshopIconSize
         columns = try c.decodeIfPresent(Int.self, forKey: .columns) ?? defaults.columns
@@ -122,6 +128,7 @@ public struct Settings: Codable, Equatable, Sendable {
         try c.encode(homePage, forKey: .homePage)
         try c.encode(showWorkshop, forKey: .showWorkshop)
         let defaults = Settings()
+        try c.encodeIfPresent(customTheme, forKey: .customTheme)
         if appearance != defaults.appearance { try c.encode(appearance, forKey: .appearance) }
         if workshopIconSize != defaults.workshopIconSize {
             try c.encode(workshopIconSize, forKey: .workshopIconSize)
@@ -144,6 +151,9 @@ public struct Settings: Codable, Equatable, Sendable {
     /// Ограничение значений разумными пределами (защита от ручной правки файла).
     public func clamped() -> Settings {
         var s = self
+        if let style = s.customTheme {
+            s.customTheme = style.validationError == nil ? style.normalized : nil
+        }
         s.columns = min(max(s.columns, 3), 12)
         s.rows = min(max(s.rows, 2), 10)
         s.iconSize = min(max(s.iconSize, 48), 192)

@@ -66,7 +66,7 @@ struct GroupView: View {
                                    startPoint: .top, endPoint: .bottom),
                     lineWidth: 1)
         )
-        .shadow(color: .black.opacity(0.4), radius: 40, y: 12)
+        .shadow(color: theme.shadow(0.4), radius: 40, y: 12)
     }
 
     private var header: some View {

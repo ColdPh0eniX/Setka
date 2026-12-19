@@ -21,6 +21,15 @@ jobs:
           # Leave temporary HOME and any read-only volumes to the disposable VM.
           SETKA_TEST_KEEP_WORKSPACE: ${{ runner.environment == 'github-hosted' && '1' || '0' }}
       - run: Support/build-app.sh
+      - name: Проверить комплект для пользователя и агента
+        run: |
+          set -euo pipefail
+          app="dist/Setka.app"
+          for doc in LICENSE README.md AGENTS.md GUIDE.md WORKSHOP_STANDARD.md THIRD_PARTY.md PUBLICATION.md EXPERIENCE.md; do
+            cmp "$doc" "$app/Contents/Resources/$doc"
+          done
+          "$app/Contents/MacOS/setka-cli" theme help | grep -q 'theme preview'
+          "$app/Contents/MacOS/setka-cli" about | grep -q 'https://lanaorchestra.com/'
       - name: Сверить тег и локальный пакет
         if: github.ref_type == 'tag'
         run: |
@@ -77,5 +86,17 @@ jobs:
           archive="$RUNNER_TEMP/Setka-${GITHUB_REF_NAME#v}-arm64.zip"
           test "$(gh api "repos/$GITHUB_REPOSITORY" --jq .private)" = true
           test "$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_REF_NAME" --jq .sha)" = "$(git rev-parse HEAD)"
+          digest="$(shasum -a 256 "$archive" | cut -d ' ' -f1)"
+          notes="$RUNNER_TEMP/setka-release.md"
+          cat > "$notes" <<'NOTES'
+          Для Mac с Apple Silicon и macOS 26 или новее. Цвета и тени можно менять в настройках или с помощью агента. На новой установке для проверки следующих бет выбери канал «Бета». Замена приложения вручную.
+
+          **Перед загрузкой** ознакомься с [условиями личного некоммерческого использования](https://github.com/ColdPh0eniX/Setka/blob/main/LICENSE). Для коммерческого использования нужно отдельное письменное разрешение.
+
+          У приложения локальная подпись без Developer ID и нотариальной проверки Apple. macOS может заблокировать первый запуск. Не отключай системную защиту.
+
+          [Установка и настройка](https://github.com/ColdPh0eniX/Setka#readme) · [Инструкции для агента](https://github.com/ColdPh0eniX/Setka/blob/main/AGENTS.md)
+          NOTES
+          printf '\nSHA-256 `%s` для `%s`\n' "$digest" "$(basename "$archive")" >> "$notes"
           gh release create "$GITHUB_REF_NAME" "$archive" --repo "$GITHUB_REPOSITORY" \
-            --verify-tag --prerelease --generate-notes --title "Сетка ${GITHUB_REF_NAME#v}"
+            --verify-tag --prerelease --notes-file "$notes" --title "Сетка ${GITHUB_REF_NAME#v}"

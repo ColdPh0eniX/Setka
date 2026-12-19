@@ -77,7 +77,7 @@ struct PageManagerView: View {
             .background(theme.panel, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous)
                 .strokeBorder(theme.border, lineWidth: 1))
-            .shadow(color: .black.opacity(0.35), radius: 32, y: 12)
+            .shadow(color: theme.shadow(0.35), radius: 32, y: 12)
             .accessibilityElement(children: .contain)
             .accessibilityLabel("Страницы")
             .frame(maxWidth: .infinity, maxHeight: .infinity)

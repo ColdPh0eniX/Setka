@@ -116,7 +116,7 @@ struct InfoCard: View {
         .background(theme.panel, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(theme.border))
         .contentShape(Rectangle())
-        .shadow(color: .black.opacity(0.3), radius: 24, y: 8)
+        .shadow(color: theme.shadow(0.3), radius: 24, y: 8)
         .onAppear { titleFocused = true }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("О Сетке")

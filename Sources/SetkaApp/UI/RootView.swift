@@ -6,7 +6,7 @@ struct RootView: View {
     @ObservedObject private var state = AppState.shared
 
     var body: some View {
-        let palette = Theme.palette(for: state.settings.appearance)
+        let palette = Theme.palette(for: state.settingsForPresentation)
         let modal = state.showingWelcome || state.showingInfo
         GridOverlay()
             .disabled(modal)
@@ -124,7 +124,7 @@ private struct GridOverlay: View {
                     .padding(.top, 8)
                     .padding(.bottom, hasShelf ? 10 : 28)
                     // Leave the enlarged artwork clear of the dots without moving the grid.
-                    .offset(y: hasShelf && !emptyShelf && theme == .orchestra ? -ShelfLensGeometry.headroom / 2 : 0)
+                    .offset(y: hasShelf && !emptyShelf && theme.isOrchestra ? -ShelfLensGeometry.headroom / 2 : 0)
 
                 if hasShelf {
                     WorkshopShelfView(iconLimit: ResponsiveIconLayout.shelfLimit(viewport: viewport.size))
@@ -475,7 +475,7 @@ private struct DraggedNodeView: View {
             }
         }
         .scaleEffect(1.1)
-        .shadow(color: .black.opacity(0.45), radius: 18, y: 8)
+        .shadow(color: theme.shadow(0.45), radius: 18, y: 8)
         .task(id: "\(node.id)|\(state.iconRevision)") {
             switch node {
             case .app(let path):

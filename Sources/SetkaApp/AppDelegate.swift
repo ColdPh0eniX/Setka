@@ -86,6 +86,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let overlay = OverlayController.shared
 
         switch request.command {
+        case .theme:
+            guard let operation = request.theme else { return .refused(.noAuthority) }
+            return state.themeControl(operation, actor: actor, reason: request.reason)
         case .workshop:
             guard let action = request.workshop else { return .refused(.noAuthority) }
             return state.workshopControl(action, actor: actor, reason: request.reason)

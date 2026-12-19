@@ -67,7 +67,7 @@ struct FolderDropDialog: View {
                                    startPoint: .top, endPoint: .bottom),
                     lineWidth: 1)
         )
-        .shadow(color: .black.opacity(0.45), radius: 36, y: 10)
+        .shadow(color: theme.shadow(0.45), radius: 36, y: 10)
     }
 
     private func folderBadge(_ name: String) -> some View {

@@ -230,15 +230,40 @@ final class AppState: ObservableObject {
     }
 
     // Предпросмотр живёт отдельно от сохранённых настроек и состояния IPC.
-    var settingsForPresentation: AppSettings {
+    @Published private var themePreview: ThemeStyle?
+
+    private var gridPreviewSettings: AppSettings {
         guard let settingsPreview, let settingsPreviewBase else { return settings }
         return settingsPreview.merging(into: settings, changedFrom: settingsPreviewBase)
     }
 
-    var hasGridSettingsChanges: Bool { settingsForPresentation != settings }
+    var settingsForPresentation: AppSettings {
+        var result = gridPreviewSettings
+        if let themePreview { result.customTheme = themePreview }
+        return result
+    }
+
+    // Only the explicit save action writes a snapshot. A grid or shelf edit
+    // must never implicitly accept the colours currently under the pointer.
+    func previewTheme(_ style: ThemeStyle?) {
+        guard settingsPreview != nil, style?.validationError == nil else { return }
+        let next = style?.normalized
+        if themePreview != next { themePreview = next }
+    }
+
+    func saveTheme(_ style: ThemeStyle?) -> Bool {
+        guard settingsPreview != nil, style?.validationError == nil else { return false }
+        var target = settings
+        target.customTheme = style?.normalized == ThemeStyle.preset(target.appearance) ? nil : style?.normalized
+        guard applySettings(target, persist: true) == nil, settings == target else { return false }
+        themePreview = nil
+        return true
+    }
+
+    var hasGridSettingsChanges: Bool { gridPreviewSettings != settings }
 
     var layoutForSettingsPreview: GridLayout {
-        auditState.applyingSettings(settingsForPresentation).layout
+        auditState.applyingSettings(gridPreviewSettings).layout
     }
 
     func openSettingsPreview() {
@@ -266,6 +291,7 @@ final class AppState: ObservableObject {
     func closeSettingsPreview() {
         guard settingsPreview != nil else { return }
         settingsPanelFrame = .zero
+        themePreview = nil
         settingsPreviewBase = nil
         settingsPreview = nil
     }
@@ -273,7 +299,7 @@ final class AppState: ObservableObject {
     @discardableResult
     func applyGridSettingsPreview() -> Bool {
         guard hasGridSettingsChanges else { return true }
-        let target = settingsForPresentation
+        let target = gridPreviewSettings
         applySettings(target, persist: true)
         guard settings == target else { return false }
         resetGridSettingsPreview()

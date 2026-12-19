@@ -22,6 +22,10 @@ setka — управление Сеткой из терминала.
   tour              прочитать подсказки из обучения без запуска Сетки
   about             прочитать сведения о Сетке и мастерской без запуска Сетки
   agent-prompt      инструкция для агента без запуска Сетки
+  theme help        параметры темы с примерами форматов без запуска Сетки
+  theme status      сохранённая тема, заводские палитры и доступ агента (JSON)
+  theme preview     рассчитать цвета и тени без записи (JSON)
+  theme apply|reset с --reason сохранить или сбросить тему (JSON)
   workshop status   состояние полки, число выбранных карточек и доступ агента (JSON)
   workshop on|off [--dry-run] --reason "зачем"
                     показать или скрыть полку. С --dry-run только проверить
@@ -64,6 +68,11 @@ default: nil
 if let localText {
     guard arguments.count == 1 else { fail("Использование: setka \(first)") }
     print(localText)
+    exit(0)
+}
+
+if arguments == ["theme", "help"] || arguments == ["theme", "--help"] {
+    print(ThemeArguments.usage)
     exit(0)
 }
 
@@ -124,12 +133,15 @@ guard let command = IPCCommand(rawValue: first) else {
 
 // Parse the full operation before consuming any shared flags. A malformed
 // preview must never be treated as an ordinary write.
-let workshopRequest: IPCRequest?
-if command == .workshop {
-    do { workshopRequest = try WorkshopArguments.request(Array(arguments.dropFirst())) }
+let operationRequest: IPCRequest?
+if command == .theme {
+    do { operationRequest = try ThemeArguments.request(Array(arguments.dropFirst())) }
+    catch { fail("Проверь параметры темы.\n" + ThemeArguments.usage) }
+} else if command == .workshop {
+    do { operationRequest = try WorkshopArguments.request(Array(arguments.dropFirst())) }
     catch { fail("Нужно: setka workshop status или setka workshop on|off [--dry-run] --reason \"зачем\" (1–200 знаков)") }
 } else {
-    workshopRequest = nil
+    operationRequest = nil
 }
 
 // Validate all addressed status arguments before constructing the client.
@@ -145,7 +157,7 @@ if command == .status {
 // --reason "текст" — необязательное объяснение; вырезаем его из аргументов,
 // чтобы позиционные разбирались как раньше.
 var reason: String?
-if command != .workshop, let flag = arguments.firstIndex(of: "--reason") {
+if operationRequest == nil, let flag = arguments.firstIndex(of: "--reason") {
     guard flag + 1 < arguments.count else {
         fail("После --reason нужен текст: setka undo --reason \"вернуть как было\"")
     }
@@ -167,7 +179,7 @@ if command == .undo, arguments.count > 1 {
     entry = arguments[1]
 }
 
-let request = workshopRequest ?? IPCRequest(command: command, page: page, reason: reason,
+let request = operationRequest ?? IPCRequest(command: command, page: page, reason: reason,
                                             entry: entry, path: statusPath)
 let client = IPCClient()
 
@@ -219,6 +231,21 @@ do {
 }
 
 func report(_ response: IPCResponse) {
+    if let operation = request.theme {
+        guard let receipt = response.theme, receipt.action == operation.action,
+              receipt.ok == response.ok, receipt.refusal == response.refusal else {
+            fail(response.refusal?.rawValue ?? "Сетка не подтвердила тему. Проверь theme status перед повтором.")
+        }
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        do {
+            FileHandle.standardOutput.write(try encoder.encode(receipt))
+            FileHandle.standardOutput.write(Data([0x0a]))
+        } catch {
+            fail("Не удалось вывести результат. Проверь theme status перед повтором.")
+        }
+        exit(receipt.ok ? 0 : 1)
+    }
     if let action = request.workshop {
         guard let receipt = response.workshop, receipt.action == action, receipt.ok == response.ok else {
             fail(response.refusal?.rawValue ?? "Сетка не подтвердила состояние полки. Проверь workshop status и журнал перед повтором.")

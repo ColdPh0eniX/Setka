@@ -111,7 +111,7 @@ struct WorkshopShelfContent: View {
     @Environment(\.setkaPalette) private var theme
 
     var body: some View {
-        let orchestra = theme == .orchestra
+        let orchestra = theme.isOrchestra
         let headroom = orchestra && !items.isEmpty ? ShelfLensGeometry.headroom : 0
         let shape = RoundedRectangle(cornerRadius: 18, style: .continuous)
         // Keep one frame observer when the first shortcut appears or the last one goes away.
@@ -153,7 +153,7 @@ struct WorkshopShelfContent: View {
         let visible = WorkshopPresentation.visible(items)
         let metrics = WorkshopShelfMetrics(side: iconSize)
         let geometry = ShelfLensGeometry(metrics: metrics, count: visible.count)
-        let enabled = theme == .orchestra && interactive && !previewingGridSettings
+        let enabled = theme.isOrchestra && interactive && !previewingGridSettings
             && !reduceMotion && !systemReduceMotion
         return Group {
             if snapshotContentOnly {
@@ -248,7 +248,7 @@ private struct WorkshopItemView: View {
     private var iconBucket: CGFloat {
         if previewingGridSettings { return loadedBucket ?? 128 }
         // Choose one raster size for the whole gesture, never one per mouse event.
-        let peak = theme == .orchestra && !reduceMotion ? side + metrics.zoomGrowth : side
+        let peak = theme.isOrchestra && !reduceMotion ? side + metrics.zoomGrowth : side
         return IconCache.bucket(for: peak * displayScale)
     }
 
@@ -262,7 +262,7 @@ private struct WorkshopItemView: View {
                     .lineLimit(1).truncationMode(.tail)
                     .frame(width: metrics.cellWidth, height: metrics.nameHeight)
             }
-            .padding(.top, theme == .orchestra ? ShelfLensGeometry.headroom : 0)
+            .padding(.top, theme.isOrchestra ? ShelfLensGeometry.headroom : 0)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -311,9 +311,9 @@ private struct WorkshopItemView: View {
         }
         .frame(width: side, height: side)
         .background(RoundedRectangle(cornerRadius: side * 0.26, style: .continuous)
-            .fill((theme == .orchestra ? theme.accent : .white).opacity(hovering && focus == nil ? 0.075 : 0))
+            .fill((theme.isOrchestra ? theme.accent : .white).opacity(hovering && focus == nil ? 0.075 : 0))
             .padding(-3))
-        .scaleEffect(hovering && !reduceMotion && theme == .graphite ? 1.05 : 1)
+        .scaleEffect(hovering && !reduceMotion && !theme.isOrchestra ? 1.05 : 1)
         .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: hovering)
     }
 }
@@ -327,7 +327,7 @@ struct WorkshopStageBadge: View {
     private var tint: Color {
         switch stage {
         case .alpha, .dev: Color(red: 0xF0 / 255, green: 0xB6 / 255, blue: 0xA1 / 255)
-        case .beta: theme == .orchestra ? theme.accent : Color(red: 0xD5 / 255, green: 0xB3 / 255, blue: 0xFF / 255)
+        case .beta: theme.isOrchestra ? theme.accent : Color(red: 0xD5 / 255, green: 0xB3 / 255, blue: 0xFF / 255)
         case .release: theme.champagne
         case .rc: theme.accentLight
         case nil: theme.text
@@ -349,8 +349,8 @@ struct WorkshopStageBadge: View {
         .background {
             let pill = Capsule(style: .circular)
             pill.fill(Color(red: 0x15 / 255, green: 0x14 / 255, blue: 0x1B / 255))
-                .overlay(pill.fill(tint.opacity(theme == .orchestra ? 0.16 : 0)))
-                .overlay(pill.strokeBorder(tint.opacity(theme == .orchestra ? 0.45 : 0.35), lineWidth: 0.5))
+                .overlay(pill.fill(tint.opacity(theme.isOrchestra ? 0.16 : 0)))
+                .overlay(pill.strokeBorder(tint.opacity(theme.isOrchestra ? 0.45 : 0.35), lineWidth: 0.5))
         }
         .allowsHitTesting(false)
     }
