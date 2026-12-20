@@ -103,6 +103,24 @@ struct ProfileStorageTests {
         }
     }
 
+    @Test func finderMetadataIsPreservedButCannotRedirectTheTransfer() throws {
+        try isolated { storage, folder in
+            let target = try storage.move(to: folder, state: state)
+            _ = try storage.move(to: nil, state: state)
+            let metadata = target.appendingPathComponent(".DS_Store")
+            let bytes = Data("Finder".utf8)
+            try bytes.write(to: metadata)
+            _ = try storage.move(to: folder, state: state)
+            #expect(try Data(contentsOf: metadata) == bytes)
+            _ = try storage.move(to: nil, state: state)
+            try FileManager.default.removeItem(at: metadata)
+            try FileManager.default.createSymbolicLink(at: metadata,
+                withDestinationURL: storage.home.appendingPathComponent("settings.json"))
+            #expect(throws: (any Error).self) { try storage.move(to: folder, state: state) }
+            #expect(try storage.current() == storage.home)
+        }
+    }
+
     @Test func changedInactiveDestinationIsNotOverwritten() throws {
         try isolated { storage, folder in
             try save(state, storage, storage.home)

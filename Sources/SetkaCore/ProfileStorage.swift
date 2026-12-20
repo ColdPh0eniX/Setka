@@ -355,7 +355,15 @@ extension ProfileStorage {
 
         fileprivate func checkNames() throws {
             let entries = try FileManager.default.contentsOfDirectory(atPath: url.path)
-            guard entries.allSatisfy(ProfileStorage.files.contains) else { throw Failure.occupied }
+            for entry in entries where !ProfileStorage.files.contains(entry) {
+                // Finder may have visited a previously used folder. Preserve
+                // its ordinary metadata file without reading or copying it.
+                var info = stat()
+                guard entry == ".DS_Store",
+                      fstatat(fd, entry, &info, AT_SYMLINK_NOFOLLOW) == 0,
+                      info.st_mode & S_IFMT == S_IFREG, info.st_uid == geteuid(),
+                      info.st_nlink == 1 else { throw Failure.occupied }
+            }
         }
 
         fileprivate func checkDestination(_ location: Location, isHome: Bool) throws {
