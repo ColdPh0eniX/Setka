@@ -22,6 +22,11 @@ setka — управление Сеткой из терминала.
   tour              прочитать подсказки из обучения без запуска Сетки
   about             прочитать сведения о Сетке и мастерской без запуска Сетки
   agent-prompt      инструкция для агента без запуска Сетки
+  storage help      папки и перенос профиля без запуска Сетки
+  storage status    активная папка, папка проектов и доступ агента (JSON)
+  storage open      с --reason запросить панель хранения в видимой Сетке
+  storage export    с --reason создать переносимый JSON в Transfers
+  storage preview   с --name проверить JSON из Transfers без импорта
   theme help        параметры темы с примерами форматов без запуска Сетки
   theme status      сохранённая тема, заводские палитры и доступ агента (JSON)
   theme preview     рассчитать цвета и тени без записи (JSON)
@@ -43,8 +48,9 @@ setka — управление Сеткой из терминала.
 и изменяющих команд сторонних процессов. Укажи причину до 200 знаков.
 Если ответ потерялся, перед повтором проверь workshop status и журнал.
 
-Файлы: ~/Library/Application Support/Setka/{settings.json, layout.json,
-journal.jsonl, snapshots/}
+По умолчанию файлы хранятся в ~/Library/Application Support/Setka/.
+Папку settings.json и layout.json показывает storage status. Журнал и снимки
+остаются в стандартной папке.
 """
 
 func fail(_ message: String) -> Never {
@@ -68,6 +74,11 @@ default: nil
 if let localText {
     guard arguments.count == 1 else { fail("Использование: setka \(first)") }
     print(localText)
+    exit(0)
+}
+
+if arguments == ["storage", "help"] || arguments == ["storage", "--help"] {
+    print(StorageArguments.usage)
     exit(0)
 }
 
@@ -134,7 +145,10 @@ guard let command = IPCCommand(rawValue: first) else {
 // Parse the full operation before consuming any shared flags. A malformed
 // preview must never be treated as an ordinary write.
 let operationRequest: IPCRequest?
-if command == .theme {
+if command == .storage {
+    do { operationRequest = try StorageArguments.request(Array(arguments.dropFirst())) }
+    catch { fail("Проверь параметры хранения.\n" + StorageArguments.usage) }
+} else if command == .theme {
     do { operationRequest = try ThemeArguments.request(Array(arguments.dropFirst())) }
     catch { fail("Проверь параметры темы.\n" + ThemeArguments.usage) }
 } else if command == .workshop {
@@ -231,6 +245,35 @@ do {
 }
 
 func report(_ response: IPCResponse) {
+    if let operation = request.storage {
+        guard let receipt = response.storage, receipt.action == operation.action,
+              receipt.ok == response.ok, receipt.refusal == response.refusal,
+              receipt.ok == (receipt.refusal == nil) else {
+            fail(response.refusal?.rawValue ?? "Сетка не подтвердила действие. Проверь storage status и папку Transfers.")
+        }
+        if receipt.ok && operation.action == .export {
+            guard let path = receipt.exportedPath,
+                  path.hasPrefix(receipt.storageHome + "/Transfers/"),
+                  IPCStorageRequest.validName(String(path.dropFirst((receipt.storageHome + "/Transfers/").count)))
+            else { fail("Не удалось подтвердить путь экспорта. Проверь папку Transfers.") }
+        }
+        if receipt.ok && operation.action == .preview {
+            guard let matched = receipt.matched, matched >= 0,
+                  let missing = receipt.missing, missing >= 0,
+                  let added = receipt.added, added >= 0 else {
+                fail("Сетка не подтвердила результат сверки.")
+            }
+        }
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+        do {
+            FileHandle.standardOutput.write(try encoder.encode(receipt))
+            FileHandle.standardOutput.write(Data([0x0a]))
+        } catch {
+            fail("Не удалось вывести результат. Проверь storage status и папку Transfers перед повтором.")
+        }
+        exit(receipt.ok ? 0 : 1)
+    }
     if let operation = request.theme {
         guard let receipt = response.theme, receipt.action == operation.action,
               receipt.ok == response.ok, receipt.refusal == response.refusal else {

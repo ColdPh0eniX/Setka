@@ -14,15 +14,18 @@ enum HTMLPreview {
     static func project(for path: String, under root: URL) -> URL? {
         guard let parts = components(of: path, under: root),
               parts.count == 2, parts[1] == "index.html" else { return nil }
-        let project = parts[0]
-        guard !project.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-              project.utf8.first != UInt8(ascii: "."), !project.lowercased().hasSuffix(".app"),
-              !project.utf8.contains(UInt8(ascii: ":")) else { return nil }
-        return root.appendingPathComponent(project, isDirectory: true)
+        guard isProject(parts[0]) else { return nil }
+        return root.appendingPathComponent(parts[0], isDirectory: true)
+    }
+
+    static func isProject(_ project: String) -> Bool {
+        !project.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
+            project.utf8.first != UInt8(ascii: ".") && !project.lowercased().hasSuffix(".app") &&
+            !project.utf8.contains(UInt8(ascii: ":"))
     }
 
     /// A filesystem splits on slash bytes, including before combining marks.
-    private static func components(of path: String, under root: URL) -> [String]? {
+    static func components(of path: String, under root: URL) -> [String]? {
         let prefix = (root.path + "/").utf8
         guard path.utf8.count <= 4096, path.utf8.starts(with: prefix),
               !path.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) }) else { return nil }
@@ -57,13 +60,15 @@ extension DevApps {
     /// Recheck immediately before handing the document to the browser. The
     /// browser, not Setka, interprets the page and its external resources.
     public static func permitsHTMLPreview(at url: URL) -> Bool {
-        permitsHTMLPreview(at: url, under: HTMLPreview.root)
+        permitsHTMLPreview(at: url, under: HTMLPreview.root, selection: WorkshopLocation.active)
     }
 
-    static func permitsHTMLPreview(at url: URL, under root: URL) -> Bool {
+    static func permitsHTMLPreview(at url: URL, under root: URL,
+                                   selection: WorkshopLocation.Selection? = nil) -> Bool {
         guard url.isFileURL, url.baseURL == nil,
               url.absoluteString == URL(fileURLWithPath: url.path, isDirectory: false).absoluteString,
-              HTMLPreview.project(for: url.path, under: root) != nil else { return false }
+              HTMLPreview.project(for: url.path, under: root) != nil ||
+                selection?.project(for: url.path, html: true) != nil else { return false }
         return HTMLPreview.readableFile(url.path)
     }
 }

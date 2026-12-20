@@ -4,7 +4,8 @@ import Foundation
 /// Ручная правка файла применяется без перезапуска приложения.
 @MainActor
 public final class SettingsStore {
-    private let fileURL: URL
+    public let fileURL: URL
+    private let profile: ProfileStorage?
     private var lastWrittenData: Data?
     private var watcher: DispatchSourceFileSystemObject?
     private var watchedDescriptor: Int32 = -1
@@ -21,8 +22,16 @@ public final class SettingsStore {
     /// пишем NSLog и поднимаем флаг, который настройки показывают человеку.
     public private(set) var sawControlModeKey = false
 
-    public init(fileURL: URL = SetkaPaths.settingsFile) {
+    public init(fileURL: URL = SetkaPaths.settingsFile, profile: ProfileStorage? = nil) {
         self.fileURL = fileURL
+        self.profile = profile
+    }
+
+    private func readData() throws -> Data {
+        guard let profile else { return try Data(contentsOf: fileURL) }
+        guard let data = try profile.read(fileURL.lastPathComponent, in: fileURL.deletingLastPathComponent())
+        else { throw CocoaError(.fileReadNoSuchFile) }
+        return data
     }
 
     /// Ошибка чтения не подменяет существующий файл настройками по умолчанию.
@@ -37,7 +46,7 @@ public final class SettingsStore {
     }
 
     public func loadChecked() throws -> Settings {
-        let data = try Data(contentsOf: fileURL)
+        let data = try readData()
         noteControlModeKey(in: data)
         let settings = try JSONDecoder().decode(Settings.self, from: data).clamped()
         lastError = nil
@@ -50,9 +59,13 @@ public final class SettingsStore {
             let encoder = JSONEncoder()
             encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
             let data = try encoder.encode(settings)
-            try FileManager.default.createDirectory(at: fileURL.deletingLastPathComponent(),
-                                                     withIntermediateDirectories: true)
-            try data.write(to: fileURL, options: .atomic)
+            let folder = fileURL.deletingLastPathComponent()
+            if let profile {
+                try profile.write(data, named: fileURL.lastPathComponent, in: folder)
+            } else {
+                try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+                try data.write(to: fileURL, options: .atomic)
+            }
             lastWrittenData = data
             sawControlModeKey = false
             lastError = nil
@@ -69,9 +82,18 @@ public final class SettingsStore {
         startWatcher()
     }
 
-    private func startWatcher() {
+    public func stopWatching() {
+        reloadWork?.cancel()
+        reloadWork = nil
+        onChange = nil
+        onError = nil
         stopWatcher()
-        let fd = open(fileURL.path, O_EVTONLY)
+    }
+
+    private func startWatcher() {
+        guard onChange != nil else { return }
+        stopWatcher()
+        let fd = open(fileURL.path, O_EVTONLY | O_NOFOLLOW | O_CLOEXEC)
         guard fd >= 0 else { return }
         watchedDescriptor = fd
 
@@ -117,7 +139,7 @@ public final class SettingsStore {
         let work = DispatchWorkItem { [weak self] in
             MainActor.assumeIsolated {
                 guard let self, let onChange = self.onChange else { return }
-                guard let data = try? Data(contentsOf: self.fileURL) else {
+                guard let data = try? self.readData() else {
                     self.onError?("Не удалось прочитать изменённые настройки")
                     return
                 }

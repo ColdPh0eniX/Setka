@@ -118,7 +118,20 @@ struct WelcomeCard: View {
         GeometryReader { proxy in
             let layout = TourPlacement.resolve(state.welcomeStep, anchors: targets, size: proxy.size)
             ZStack {
-                if let layout {
+                if state.welcomeStorage {
+                    Color.black.opacity(0.62)
+                        .contentShape(Rectangle())
+                        .onTapGesture { if !state.storageBusy { state.welcomeStorage = false } }
+                        .accessibilityHidden(true)
+                    StorageView(state: state) { state.welcomeStorage = false }
+                        .frame(width: min(458, max(0, proxy.size.width - 36)),
+                               height: min(690, max(0, proxy.size.height - 32)))
+                        .background(theme.panel)
+                        .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous)
+                            .strokeBorder(theme.accent.opacity(0.28)).allowsHitTesting(false))
+                        .shadow(color: theme.shadow(0.35), radius: 22, y: 8)
+                } else if let layout {
                     TourShade(ring: layout.ring)
                         .fill(.black.opacity(0.65), style: FillStyle(eoFill: true))
                         .accessibilityHidden(true)
@@ -150,8 +163,11 @@ struct WelcomeCard: View {
             }
         }
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("Знакомство с Сеткой")
+        .accessibilityLabel(state.welcomeStorage ? "Хранение данных" : "Знакомство с Сеткой")
         .onChange(of: state.welcomeStep, initial: true) { _, step in focusedStep = step }
+        .onChange(of: state.welcomeStorage) { _, open in
+            focusedStep = open ? nil : state.welcomeStep
+        }
     }
 
     private func pointerX(for layout: TourPlacement) -> CGFloat {
@@ -223,7 +239,19 @@ struct WelcomeCard: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             HStack(spacing: 10) {
-                if step != .intro {
+                if step == .intro {
+                    Button { state.welcomeStorage = true } label: {
+                        Label("Хранение данных", systemImage: "folder")
+                            .font(.ui(13, .medium))
+                            .foregroundStyle(theme.accentLight)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .frame(minHeight: 32)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .help("Выбрать папку или перенести настройки с другого Mac. Можно сделать и позже.")
+                    .accessibilityHint("Можно настроить сейчас или позже в настройках")
+                } else {
                     Button { state.previousWelcome() } label: {
                         Label("Назад", systemImage: "chevron.left").font(.ui(13, .medium))
                             .foregroundStyle(theme.text)

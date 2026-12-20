@@ -34,6 +34,7 @@ final class OverlayPanel: NSPanel {
     private var settingsClick = SettingsOutsideClick()
 
     override func sendEvent(_ event: NSEvent) {
+        guard attachedSheet == nil else { super.sendEvent(event); return }
         switch event.type {
         case .leftMouseDown, .rightMouseDown, .leftMouseDragged, .rightMouseDragged,
              .leftMouseUp, .rightMouseUp:
@@ -74,7 +75,7 @@ final class OverlayController: NSObject, NSWindowDelegate {
     private var isPresenting = false
     private var presentationRevision: UInt = 0
     private var savedPresentationOptions: NSApplication.PresentationOptions?
-    private var backgroundPicker: NSOpenPanel?
+    private var filePicker: NSSavePanel?
 
     func show(fromDock: Bool = false) {
         hideWork?.cancel(); hideWork = nil
@@ -135,7 +136,7 @@ final class OverlayController: NSObject, NSWindowDelegate {
         AppState.shared.closeWelcome(completed: false)
         AppState.shared.closeSettingsPreview()
         AppState.shared.overlayIsVisible = false
-        backgroundPicker?.cancel(nil)
+        filePicker?.cancel(nil)
         hideWork?.cancel()
         let work = DispatchWorkItem { [weak self] in
             MainActor.assumeIsolated {
@@ -182,32 +183,44 @@ final class OverlayController: NSObject, NSWindowDelegate {
     }
 
     func chooseBackgroundImage() {
-        guard let panel, panel.isVisible, backgroundPicker == nil else { return }
         let picker = NSOpenPanel()
         picker.allowedContentTypes = [.image]
         picker.allowsMultipleSelection = false
         picker.message = "Выберите фоновое изображение"
         picker.prompt = "Выбрать"
-        backgroundPicker = picker
-        NotificationCenter.default.addObserver(self, selector: #selector(backgroundPickerDidResignKey(_:)),
-                                               name: NSWindow.didResignKeyNotification, object: picker)
-        let revision = presentationRevision
-        picker.beginSheetModal(for: panel) { [weak self, weak picker] result in
-            guard let self, let picker, self.backgroundPicker === picker else { return }
-            NotificationCenter.default.removeObserver(self, name: NSWindow.didResignKeyNotification, object: picker)
-            picker.orderOut(nil)
-            self.backgroundPicker = nil
-            guard self.presentationRevision == revision, AppState.shared.settingsPreview != nil else { return }
-            if result == .OK, let url = picker.url {
-                AppState.shared.setBackgroundImage(path: url.path)
-            }
+        presentFilePicker(picker) { url in
+            guard AppState.shared.settingsPreview != nil else { return }
+            AppState.shared.setBackgroundImage(path: url.path)
         }
     }
 
-    @objc private func backgroundPickerDidResignKey(_ notification: Notification) {
-        guard let picker = backgroundPicker, notification.object as? NSWindow === picker else { return }
+    /// The overlay floats above ordinary windows. A sheet belongs to the same
+    /// display and temporarily owns keyboard, scrolling and dismissal.
+    func presentFilePicker(_ picker: NSSavePanel, onSelection: @escaping @MainActor (URL) -> Void) {
+        guard let panel, panel.isVisible, hideWork == nil, filePicker == nil else { return }
+        filePicker = picker
+        NotificationCenter.default.addObserver(self, selector: #selector(filePickerDidResignKey(_:)),
+                                               name: NSWindow.didResignKeyNotification, object: picker)
+        let revision = presentationRevision
+        let fromWelcome = AppState.shared.welcomeStorage
+        picker.beginSheetModal(for: panel) { [weak self, weak picker] result in
+            guard let self, let picker, self.filePicker === picker else { return }
+            NotificationCenter.default.removeObserver(self, name: NSWindow.didResignKeyNotification, object: picker)
+            picker.orderOut(nil)
+            self.filePicker = nil
+            let state = AppState.shared
+            let stillOpen = fromWelcome ? state.welcomeStorage :
+                state.settingsPreview != nil && !state.showingWelcome
+            guard self.presentationRevision == revision, stillOpen, result == .OK,
+                  let url = picker.url, url.isFileURL else { return }
+            onSelection(url)
+        }
+    }
+
+    @objc private func filePickerDidResignKey(_ notification: Notification) {
+        guard let picker = filePicker, notification.object as? NSWindow === picker else { return }
         DispatchQueue.main.async { [weak self, weak picker] in
-            guard let self, let picker, self.backgroundPicker === picker,
+            guard let self, let picker, self.filePicker === picker,
                   !picker.isKeyWindow, self.panel?.isKeyWindow != true, !NSApp.isActive else { return }
             self.hide()
         }
@@ -218,13 +231,13 @@ final class OverlayController: NSObject, NSWindowDelegate {
     // Уход фокуса в другое приложение (Cmd-Tab и т.п.) закрывает Сетку, как Launchpad.
     func windowDidResignKey(_ notification: Notification) {
         NSLog("Setka overlay resign: presenting=%d active=%d key=%d", isPresenting, NSApp.isActive, panel?.isKeyWindow ?? false)
-        guard !isPresenting, backgroundPicker == nil else { return }
+        guard !isPresenting, filePicker == nil else { return }
         let revision = presentationRevision
         // Смена политики может отправить resign перед передачей фокуса панели.
         // Проверяем итоговое состояние в следующей итерации главной очереди.
         DispatchQueue.main.async { [weak self] in
             guard let self, self.presentationRevision == revision,
-                  !self.isPresenting, self.backgroundPicker == nil,
+                  !self.isPresenting, self.filePicker == nil,
                   self.panel?.isKeyWindow != true else { return }
             self.hide()
         }
@@ -263,7 +276,7 @@ final class OverlayController: NSObject, NSWindowDelegate {
     /// Локальные мониторы: клавиатура (поиск с ходу, стрелки, Enter, Esc) и прокрутка (страницы).
     private func installMonitors() {
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-            guard let self, self.backgroundPicker == nil, let panel = self.panel, panel.isVisible,
+            guard let self, self.filePicker == nil, let panel = self.panel, panel.isVisible,
                   event.window === panel else { return event }
             if event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command,
                event.charactersIgnoringModifiers == "," {
@@ -273,7 +286,7 @@ final class OverlayController: NSObject, NSWindowDelegate {
             return AppState.shared.handleKey(event) ? nil : event
         }
         scrollMonitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self] event in
-            guard let self, self.backgroundPicker == nil, self.hideWork == nil,
+            guard let self, self.filePicker == nil, self.hideWork == nil,
                   let panel = self.panel, panel.isVisible,
                   event.window === panel else { return event }
             return AppState.shared.handleScroll(event) ? nil : event

@@ -20,6 +20,7 @@ public enum SetkaOperation: String, Codable, Sendable, CaseIterable {
     case reloadSettings = "перечитать_настройки"
     case rebuildAlphabetical = "перестроить_по_алфавиту"
     case rebuildByCategories = "перестроить_по_категориям"
+    case importProfile = "импорт_профиля"
     case undo = "откат"
 
     /// Название для квитанции — слова приложения, не модели.
@@ -32,6 +33,7 @@ public enum SetkaOperation: String, Codable, Sendable, CaseIterable {
         case .reloadSettings: return "Настройки перечитаны с диска"
         case .rebuildAlphabetical: return "Перестройка по алфавиту"
         case .rebuildByCategories: return "Перестройка по категориям"
+        case .importProfile: return "Профиль импортирован"
         case .undo: return "Откат"
         }
     }
@@ -54,7 +56,7 @@ public enum SetkaOperation: String, Codable, Sendable, CaseIterable {
     /// Операция доступна только руке Антона — ни агенту, ни Лане, ни в режиме 2.
     /// Следствие `необр` выше: то, что нельзя вернуть по смыслу, требует
     /// решения человека, и отказ здесь — `нужно`, а не `нет_права`.
-    public var humanOnly: Bool { risk == .irreversible }
+    public var humanOnly: Bool { self == .importProfile || risk == .irreversible }
 }
 
 /// Результат операции: успех либо слово из закрытого словаря отказов.

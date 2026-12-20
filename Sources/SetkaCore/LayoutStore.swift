@@ -76,10 +76,21 @@ public enum LayoutMerger {
 /// Хранилище раскладки: подтверждённая атомарная запись.
 @MainActor
 public final class LayoutStore {
-    private let fileURL: URL
+    public let fileURL: URL
+    private let profile: ProfileStorage?
     public private(set) var lastError: String?
 
-    public init(fileURL: URL = SetkaPaths.layoutFile) { self.fileURL = fileURL }
+    public init(fileURL: URL = SetkaPaths.layoutFile, profile: ProfileStorage? = nil) {
+        self.fileURL = fileURL
+        self.profile = profile
+    }
+
+    private func readData() throws -> Data {
+        guard let profile else { return try Data(contentsOf: fileURL) }
+        guard let data = try profile.read(fileURL.lastPathComponent, in: fileURL.deletingLastPathComponent())
+        else { throw CocoaError(.fileReadNoSuchFile) }
+        return data
+    }
 
     public func load() -> Layout? {
         lastError = nil
@@ -89,7 +100,7 @@ public final class LayoutStore {
     }
 
     public func loadChecked() throws -> Layout {
-        try JSONDecoder().decode(Layout.self, from: Data(contentsOf: fileURL))
+        try JSONDecoder().decode(Layout.self, from: readData())
     }
 
     @discardableResult
@@ -98,9 +109,13 @@ public final class LayoutStore {
             let encoder = JSONEncoder()
             encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
             let data = try encoder.encode(layout)
-            try FileManager.default.createDirectory(at: fileURL.deletingLastPathComponent(),
-                                                     withIntermediateDirectories: true)
-            try data.write(to: fileURL, options: .atomic)
+            let folder = fileURL.deletingLastPathComponent()
+            if let profile {
+                try profile.write(data, named: fileURL.lastPathComponent, in: folder)
+            } else {
+                try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+                try data.write(to: fileURL, options: .atomic)
+            }
             lastError = nil
             return true
         } catch { lastError = String(describing: error); return false }

@@ -32,7 +32,7 @@ struct GridSettingsDraft: Equatable {
 /// Центральное состояние Сетки: раскладка, поиск, страницы, выбор, клавиатура.
 @MainActor
 final class AppState: ObservableObject {
-    static let shared = AppState(welcomeDefaults: .standard)
+    static let shared = AppState(welcomeDefaults: .standard, storageHome: SetkaPaths.supportDirectory)
 
     private let welcomeDefaults: UserDefaults?
     private static let welcomeKey = "welcomeCompletedV1"
@@ -42,7 +42,7 @@ final class AppState: ObservableObject {
     private var modalKeyCodes: Set<UInt16> = []
 
     var workshopStorageReady: Bool {
-        !settingsNeedsRecovery && !layoutNeedsRecovery && !layoutReloadInProgress
+        !storageBusy && storageError == nil && !settingsNeedsRecovery && !layoutNeedsRecovery && !layoutReloadInProgress
     }
 
     /// Called only by foreground presentation. Starting IPC in the background
@@ -76,12 +76,23 @@ final class AppState: ObservableObject {
     func closeWelcome(completed: Bool = true) {
         guard showingWelcome else { return }
         if completed { welcomeDefaults?.set(true, forKey: Self.welcomeKey) }
+        welcomeStorage = false
         showingWelcome = false
         welcomeStep = .intro
     }
 
-    private let settingsStore: SettingsStore
-    private let layoutStore: LayoutStore
+    private var settingsStore: SettingsStore
+    private var layoutStore: LayoutStore
+    private let profile: ProfileStorage?
+    private let watchesSettings: Bool
+    let storageHome: URL
+    @Published private(set) var storageDirectory: URL
+    @Published private(set) var storageError: String?
+    @Published private(set) var storageBusy = false
+    @Published private(set) var workshopLocation: URL?
+    @Published private(set) var workshopLocationError: String?
+    @Published var storageRequested = false
+    @Published var welcomeStorage = false
     private let snapshotWriter: (SetkaState) throws -> String
     private let recordWriter: (JournalEntry) throws -> Void
     private let modeWriter: (Bool) -> Bool
@@ -137,12 +148,18 @@ final class AppState: ObservableObject {
 
     init(settingsStore: SettingsStore = SettingsStore(), layoutStore: LayoutStore = LayoutStore(),
          startWatching: Bool = true, welcomeDefaults: UserDefaults? = nil,
+         storageHome: URL? = nil,
          snapshotWriter: @escaping (SetkaState) throws -> String = { try SnapshotStore.takeChecked($0) },
          recordWriter: @escaping (JournalEntry) throws -> Void = { try Journal.appendChecked($0) },
          scanOverride: (@Sendable () async -> [AppItem])? = nil,
          modeReader: () -> Bool = { ControlModeStore.read() },
          modeWriter: @escaping (Bool) -> Bool = { ControlModeStore.write($0) },
          statusUpdater: @escaping (Bool) -> Void = { StatusItemController.shared.update(visible: $0) }) {
+        let home = storageHome ?? settingsStore.fileURL.deletingLastPathComponent()
+        self.storageHome = home
+        self.storageDirectory = home
+        self.profile = storageHome.map { ProfileStorage(home: $0) }
+        self.watchesSettings = startWatching
         self.welcomeDefaults = welcomeDefaults
         self.settingsStore = settingsStore
         self.layoutStore = layoutStore
@@ -152,6 +169,23 @@ final class AppState: ObservableObject {
         self.modeWriter = modeWriter
         self.statusUpdater = statusUpdater
         controlMode = modeReader()
+        if let profile {
+            refreshWorkshopLocation()
+            do { bindStores(try profile.current()) }
+            catch { storageUnavailable(error); return }
+        }
+        loadStores()
+    }
+
+    private func bindStores(_ directory: URL) {
+        settingsStore.stopWatching()
+        storageDirectory = directory
+        settingsStore = SettingsStore(fileURL: directory.appendingPathComponent("settings.json"), profile: profile)
+        layoutStore = LayoutStore(fileURL: directory.appendingPathComponent("layout.json"), profile: profile)
+        storageError = nil
+    }
+
+    private func loadStores() {
         settings = settingsStore.load()
         settingsFileMentionsControlMode = settingsStore.sawControlModeKey
         if let saved = layoutStore.load() { layout = saved }
@@ -160,12 +194,17 @@ final class AppState: ObservableObject {
         if settingsNeedsRecovery || layoutNeedsRecovery {
             persistenceError = "Не удалось загрузить данные; исходные файлы сохранены"
         }
-        if startWatching {
+        watchSettings()
+    }
+
+    private func watchSettings() {
+        if watchesSettings {
             settingsStore.startWatching(onChange: { [weak self] fresh in
-                guard let self else { return }
+                guard let self, self.profileAvailable() else { return }
                 self.applySettings(fresh, persist: false, actor: .file)
                 self.settingsFileMentionsControlMode = self.settingsStore.sawControlModeKey
             }, onError: { [weak self] message in
+                guard self?.profileAvailable() == true else { return }
                 self?.settingsNeedsRecovery = true
                 self?.persistenceError = message
             })
@@ -290,6 +329,7 @@ final class AppState: ObservableObject {
 
     func closeSettingsPreview() {
         guard settingsPreview != nil else { return }
+        storageRequested = false
         settingsPanelFrame = .zero
         themePreview = nil
         settingsPreviewBase = nil
@@ -335,6 +375,8 @@ final class AppState: ObservableObject {
     /// здесь же — отказ тоже факт. nil = можно.
     private func admit(_ operation: SetkaOperation, actor: SetkaActor,
                        reason: String?, arguments: JournalArguments = .none) -> IPCRefusal? {
+        guard !storageBusy else { return .busy }
+        guard storageError == nil else { return .corrupted }
         var refusal = ControlGate.refusal(actor: actor, controlMode: controlMode)
         // Перестройка раскладки остаётся решением человека даже в режиме 2:
         // снимок вернёт порядок иконок, но не вернёт потраченное на него время.
@@ -373,6 +415,8 @@ final class AppState: ObservableObject {
                         reason: String?, arguments: JournalArguments = .none,
                         persistSettings: Bool = true, recoveringSettings: Bool = false,
                         recoveringLayout: Bool = false) -> IPCRefusal? {
+        guard !storageBusy else { return .busy }
+        guard profileAvailable() else { return .corrupted }
         guard (!settingsNeedsRecovery || recoveringSettings),
               (!layoutNeedsRecovery || recoveringLayout) else {
             persistenceError = "Данные требуют восстановления или перечтения. Проверь файлы и явно перечитай их; автоматическая запись заблокирована"
@@ -911,7 +955,7 @@ final class AppState: ObservableObject {
         openGroupID = nil
         showPageManager = false
         currentPage = min(settings.homePage, max(pages.count - 1, 0))
-        if appsByPath.isEmpty { rescan() }
+        if profileAvailable(), appsByPath.isEmpty { rescan() }
     }
 
     // MARK: - Клавиатура
@@ -919,6 +963,7 @@ final class AppState: ObservableObject {
     /// Esc: шаг назад — диалог → менеджер страниц → группа → поиск → закрытие.
     func handleEscape() {
         if showingWelcome {
+            if welcomeStorage { welcomeStorage = false; return }
             closeWelcome()
         } else if showingInfo {
             showingInfo = false
@@ -953,6 +998,7 @@ final class AppState: ObservableObject {
             guard event.modifierFlags.isDisjoint(with: [.command, .control, .option]) else { return false }
             modalKeyCodes.insert(event.keyCode)
             guard !event.isARepeat else { return true }
+            if welcomeStorage && event.keyCode != 53 { return false }
             switch event.keyCode {
             case 53: handleEscape()
             case 36, 76, 124: advanceWelcome()
@@ -1135,5 +1181,181 @@ final class AppState: ObservableObject {
             paging.dragOffset = 0
         }
         selectedID = nil
+    }
+}
+
+extension AppState {
+    var storageTransferReady: Bool {
+        profile != nil && workshopStorageReady && !hasGridSettingsChanges && themePreview == nil && !sortedApps.isEmpty
+    }
+
+    private func storageUnavailable(_ error: Error) {
+        settingsStore.stopWatching()
+        storageError = error.localizedDescription
+        persistenceError = "Профиль недоступен. Проверь «Хранение данных» в настройках."
+    }
+
+    private func profileAvailable() -> Bool {
+        guard storageError == nil, !storageBusy else { return false }
+        do { try profile?.validate(storageDirectory); return true }
+        catch { storageUnavailable(error); return false }
+    }
+
+    func refreshStorageStatus() {
+        guard profile != nil, !storageBusy else { return }
+        _ = profileAvailable()
+        refreshWorkshopLocation()
+    }
+
+    private func refreshWorkshopLocation() {
+        do {
+            workshopLocation = try WorkshopLocation(home: storageHome).current()
+            workshopLocationError = nil
+        } catch {
+            workshopLocation = nil
+            workshopLocationError = error.localizedDescription
+        }
+    }
+
+    private func readyProfile(requiresApps: Bool = false) throws -> ProfileStorage {
+        guard !storageBusy, !layoutReloadInProgress, !hasGridSettingsChanges, themePreview == nil
+        else { throw TransferError.pending }
+        guard let profile, profileAvailable(), !settingsNeedsRecovery, !layoutNeedsRecovery
+        else { throw TransferError.unavailable }
+        if requiresApps && sortedApps.isEmpty { throw TransferError.noScan }
+        return profile
+    }
+
+    func storageDestination(parent: URL?) throws -> URL {
+        let profile = try readyProfile()
+        return try profile.destination(for: parent)
+    }
+
+    func moveProfile(to parent: URL?) async throws {
+        await waitForPendingScan()
+        let profile = try readyProfile()
+        let target = try storageDestination(parent: parent)
+        guard target.path != storageDirectory.path else { return }
+        let state = auditState
+        storageBusy = true
+        defer { storageBusy = false }
+        settingsStore.stopWatching()
+        do {
+            let directory = try await Task.detached {
+                try profile.move(to: parent, state: state)
+            }.value
+            bindStores(directory)
+            watchSettings()
+        } catch {
+            watchSettings()
+            throw error
+        }
+    }
+
+    func restoreLocalProfile() async throws {
+        try await reconnectProfile(restore: true)
+    }
+
+    /// The original folder takes priority. Restoring an older snapshot requires
+    /// a separate confirmation and never removes anything on the absent disk.
+    func reconnectProfile(restore: Bool = false) async throws {
+        guard let profile, storageError != nil, !storageBusy else { throw TransferError.unavailable }
+        storageBusy = true
+        do {
+            let directory = try await Task.detached {
+                try restore ? profile.recoverDefault() : profile.current()
+            }.value
+            try profile.validate(directory)
+            bindStores(directory)
+            loadStores()
+            guard !settingsNeedsRecovery, !layoutNeedsRecovery else { throw TransferError.unavailable }
+        } catch {
+            storageBusy = false
+            storageUnavailable(error)
+            throw error
+        }
+        storageBusy = false
+        persistenceError = nil
+        if settingsPreview != nil { resetGridSettingsPreview() }
+        statusUpdater(settings.showMenuBarIcon)
+        rescan()
+        await waitForPendingScan()
+    }
+
+    func validateWorkshopFolder(_ root: URL) throws {
+        _ = try readyProfile()
+        try WorkshopLocation(home: storageHome).validate(root)
+    }
+
+    func chooseWorkshopFolder(_ url: URL?) async throws {
+        _ = try readyProfile()
+        try WorkshopLocation(home: storageHome).set(url)
+        refreshWorkshopLocation()
+        guard workshopLocation?.path == url?.path else { throw TransferError.changed }
+        rescan()
+        await waitForPendingScan()
+    }
+
+    func exportProfile(to url: URL) async throws {
+        await waitForPendingScan()
+        _ = try readyProfile(requiresApps: true)
+        guard !ProfileTransfer.contains(storageHome, url), !ProfileTransfer.contains(storageDirectory, url)
+        else { throw TransferError.overlap }
+        let state = auditState, apps = sortedApps
+        try await Task.detached {
+            try ProfileTransfer.write(PortableProfile.export(state: state, apps: apps), to: url)
+        }.value
+    }
+
+    private func proposal(_ data: Data) throws -> ProfileProposal {
+        let before = auditState
+        let preview = try PortableProfile.preview(data: data, current: before, apps: sortedApps)
+        return ProfileProposal(before: before, directory: storageDirectory,
+                               revision: iconRevision, preview: preview)
+    }
+
+    func prepareImport(from url: URL) async throws -> ProfileProposal {
+        let data = try await Task.detached { try ProfileTransfer.read(url) }.value
+        await waitForPendingScan()
+        _ = try readyProfile(requiresApps: true)
+        return try proposal(data)
+    }
+
+    /// The interface confirms the immutable preview. The selected file is never reopened.
+    func applyImport(_ proposal: ProfileProposal) async throws {
+        await waitForPendingScan()
+        let profile = try readyProfile(requiresApps: true)
+        guard proposal.directory == storageDirectory, proposal.before == auditState,
+              proposal.revision == iconRevision else { throw TransferError.changed }
+        let next = proposal.preview.state
+        guard next != auditState else { return }
+        guard admit(.importProfile, actor: .human, reason: nil) == nil else { throw TransferError.access }
+        try profile.backup(state: proposal.before)
+        guard commit(next, operation: .importProfile, actor: .human, reason: nil) == nil
+        else { throw TransferError.unavailable }
+        openGroupID = nil
+        selectedID = nil
+        searchQuery = ""
+        currentPage = min(settings.homePage, max(0, layout.pages.count - 1))
+        if settingsPreview != nil { resetGridSettingsPreview() }
+    }
+
+    func exportForAgent(actor: SetkaActor, reason: String?) throws -> URL {
+        guard (actor == .agent || actor == .lana), controlMode,
+              ReasonGate.refusal(actor: actor, reason: reason) == nil else { throw TransferError.access }
+        _ = try readyProfile(requiresApps: true)
+        let data = try PortableProfile.export(state: auditState, apps: sortedApps)
+        let url = try ProfileTransfer.exchange(home: storageHome, create: true)
+            .appendingPathComponent("Setka-\(UUID().uuidString).json")
+        try ProfileTransfer.write(data, to: url)
+        return url
+    }
+
+    func previewForAgent(name: String, actor: SetkaActor, reason: String?) throws -> ProfileProposal {
+        guard (actor == .agent || actor == .lana), controlMode, IPCStorageRequest.validName(name)
+        else { throw TransferError.access }
+        _ = try readyProfile(requiresApps: true)
+        let url = try ProfileTransfer.exchange(home: storageHome, create: false).appendingPathComponent(name)
+        return try proposal(ProfileTransfer.read(url, forAgent: true))
     }
 }

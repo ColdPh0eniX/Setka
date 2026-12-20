@@ -9,6 +9,7 @@ public enum IPCCommand: String, Codable, Sendable, CaseIterable {
     case status
     case workshop
     case theme
+    case storage
     case reloadSettings = "reload-settings"
     case reloadLayout = "reload-layout"
     case page
@@ -31,6 +32,7 @@ public struct IPCRequest: Codable, Sendable {
     public let path: String?
     public let workshop: IPCWorkshopAction?
     public let theme: IPCThemeRequest?
+    public let storage: IPCStorageRequest?
     /// Токен коннектора (см. ConnectorToken) — только для мозга Ланы.
     public let token: String?
     /// Зачем модель это делает — САМООТЧЁТ, а не факт (до 200 знаков).
@@ -45,12 +47,14 @@ public struct IPCRequest: Codable, Sendable {
 
     public init(command: IPCCommand, page: Int? = nil, token: String? = nil,
                 reason: String? = nil, entry: String? = nil, path: String? = nil,
-                workshop: IPCWorkshopAction? = nil, theme: IPCThemeRequest? = nil) {
+                workshop: IPCWorkshopAction? = nil, theme: IPCThemeRequest? = nil,
+                storage: IPCStorageRequest? = nil) {
         self.command = command
         self.page = page
         self.path = path
         self.workshop = workshop
         self.theme = theme
+        self.storage = storage
         self.token = token
         self.reason = reason
         self.entry = entry
@@ -70,7 +74,7 @@ public struct IPCRequest: Codable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey, CaseIterable {
-        case command, page, token, reason, entry, path, workshop, theme
+        case command, page, token, reason, entry, path, workshop, theme, storage
     }
 
     /// Ключ произвольного имени — чтобы увидеть всё, что реально прислали.
@@ -95,6 +99,15 @@ public struct IPCRequest: Codable, Sendable {
         token = try c.decodeIfPresent(String.self, forKey: .token)
         reason = try c.decodeIfPresent(String.self, forKey: .reason)
         entry = try c.decodeIfPresent(String.self, forKey: .entry)
+        if command == .storage {
+            guard !c.contains(.page), !c.contains(.entry), !c.contains(.path),
+                  let operation = try? c.decode(IPCStorageRequest.self, forKey: .storage),
+                  operation.action.needsReason || !c.contains(.reason) else { throw UnknownArgument() }
+            storage = operation
+        } else {
+            guard !c.contains(.storage) else { throw UnknownArgument() }
+            storage = nil
+        }
         if command == .theme {
             guard !c.contains(.page), !c.contains(.entry), !c.contains(.path),
                   let operation = try? c.decode(IPCThemeRequest.self, forKey: .theme),
@@ -153,19 +166,22 @@ public struct IPCResponse: Codable, Sendable {
     public let workshopCard: IPCWorkshopCardStatus?
     public let workshop: IPCWorkshopReceipt?
     public let theme: IPCThemeReceipt?
+    public let storage: IPCStorageReceipt?
     /// Закрытая причина отказа (см. IPCRefusal). Опционально — старый JSON без
     /// этого поля читается как nil.
     public let refusal: IPCRefusal?
 
     public init(ok: Bool, message: String? = nil, status: IPCStatus? = nil,
                refusal: IPCRefusal? = nil, workshopCard: IPCWorkshopCardStatus? = nil,
-               workshop: IPCWorkshopReceipt? = nil, theme: IPCThemeReceipt? = nil) {
+               workshop: IPCWorkshopReceipt? = nil, theme: IPCThemeReceipt? = nil,
+               storage: IPCStorageReceipt? = nil) {
         self.ok = ok
         self.message = message
         self.status = status
         self.workshopCard = workshopCard
         self.workshop = workshop
         self.theme = theme
+        self.storage = storage
         self.refusal = refusal
     }
 

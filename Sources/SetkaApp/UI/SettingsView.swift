@@ -11,6 +11,9 @@ struct SettingsView: View {
     @State private var saveFailed = false
     @State private var detailed = false
     @State var editingTheme = false
+    @State var editingStorage = false
+
+    private var editing: Bool { editingTheme || editingStorage }
 
     private enum RebuildKind {
         case alphabetical, categories
@@ -40,16 +43,25 @@ struct SettingsView: View {
                     footer
                 }
             }
-            .disabled(editingTheme)
-            .allowsHitTesting(!editingTheme)
-            .accessibilityHidden(editingTheme)
-            .opacity(editingTheme ? 0 : 1)
-            if editingTheme {
+            .disabled(editing)
+            .allowsHitTesting(!editing)
+            .accessibilityHidden(editing)
+            .opacity(editing ? 0 : 1)
+            if editingStorage {
+                StorageView(state: state) { editingStorage = false }
+            } else if editingTheme {
                 ThemeEditor(state: state) {
                     state.previewTheme(nil)
                     editingTheme = false
                 }
             }
+        }
+        .onChange(of: state.storageRequested, initial: true) { _, requested in
+            guard requested else { return }
+            state.storageRequested = false
+            guard !editingTheme else { return }
+            detailed = true
+            openStorage()
         }
         .environment(\.colorScheme, .dark)
         .foregroundStyle(theme.text)
@@ -255,8 +267,33 @@ struct SettingsView: View {
         }
     }
 
+    private func openStorage() {
+        confirmRebuild = nil
+        saveFailed = false
+        editingStorage = true
+    }
+
     private var detailedForm: some View {
         Form {
+            Section {
+                Button(action: openStorage) {
+                    HStack(spacing: 10) {
+                        Image(systemName: "folder").foregroundStyle(theme.accent)
+                        Text("Хранение данных")
+                        Spacer()
+                        if state.storageError != nil || state.workshopLocationError != nil {
+                            Image(systemName: "exclamationmark.triangle.fill")
+                                .foregroundStyle(.orange).accessibilityLabel("Папка недоступна")
+                        }
+                        Image(systemName: "chevron.right").foregroundStyle(theme.textDim)
+                    }
+                    .frame(minHeight: 26)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityHint("Папки профиля и проектов, экспорт и импорт")
+            }
+
             Section("Поведение") {
                 Toggle("Уменьшить движение", isOn: binding(\.reduceMotion))
                 Toggle("Значок в строке меню", isOn: binding(\.showMenuBarIcon))
@@ -316,9 +353,12 @@ struct SettingsView: View {
                 LabeledContent("Настройки", value: "settings.json")
                 LabeledContent("Раскладка", value: "layout.json")
                 Button("Показать в Finder") {
+                    let directory = state.storageDirectory
                     NSWorkspace.shared.activateFileViewerSelecting(
-                        [SetkaPaths.settingsFile, SetkaPaths.layoutFile])
+                        [directory.appendingPathComponent("settings.json"),
+                         directory.appendingPathComponent("layout.json")])
                 }
+                .disabled(state.storageError != nil || state.storageBusy)
             }
         }
         .formStyle(.grouped)

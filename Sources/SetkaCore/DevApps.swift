@@ -115,12 +115,12 @@ public enum DevApps {
 
     /// Все валидные манифесты из стандартной папки DevApps.
     public static func manifests() -> [DevAppManifest] {
-        manifests(in: directory)
+        manifests(in: directory, selection: WorkshopLocation.active)
     }
 
     /// Та же логика с параметризуемой папкой — так тесты не трогают
     /// реальный `~/Library/Application Support/Setka/DevApps/`.
-    static func manifests(in directory: URL) -> [DevAppManifest] {
+    static func manifests(in directory: URL, selection: WorkshopLocation.Selection? = nil) -> [DevAppManifest] {
         let fm = FileManager.default
         guard let files = try? fm.contentsOfDirectory(at: directory,
                                                      includingPropertiesForKeys: nil) else {
@@ -143,7 +143,7 @@ public enum DevApps {
             .sorted(by: { $0.lastPathComponent < $1.lastPathComponent }) {
             let fileName = url.lastPathComponent
 
-            switch validate(file: url, bindingsFile: bindings) {
+            switch validate(file: url, bindingsFile: bindings, selection: selection) {
             case .success(let manifest): accepted.append(manifest)
             case .failure(let reason): reject(fileName, reason, reason.rawValue)
             }
@@ -167,11 +167,12 @@ public enum DevApps {
 
     /// Pure read-only validation; does not create directories, log or mutate rejected.
     public static func validate(file: URL) -> Result<DevAppManifest, DevAppRejectionReason> {
-        validate(file: file, bindingsFile: bindingsFile)
+        validate(file: file, bindingsFile: bindingsFile, selection: WorkshopLocation.active)
     }
 
     static func validate(file: URL, bindingsFile: URL, roots: [URL] = developmentRoots,
-                         htmlRoot: URL = HTMLPreview.root) -> Result<DevAppManifest, DevAppRejectionReason> {
+                         htmlRoot: URL = HTMLPreview.root, selection: WorkshopLocation.Selection? = nil)
+        -> Result<DevAppManifest, DevAppRejectionReason> {
         guard let data = try? Data(contentsOf: file),
               let manifest = try? JSONDecoder().decode(DevAppManifest.self, from: data) else {
             return .failure(.unreadable)
@@ -182,33 +183,49 @@ public enum DevApps {
             guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                   fields.isSuperset(of: object.keys) else { return .failure(.badMetadata) }
         }
-        return validate(manifest: manifest, roots: roots, bindingsFile: bindingsFile, htmlRoot: htmlRoot)
+        return validate(manifest: manifest, roots: roots, bindingsFile: bindingsFile,
+                        htmlRoot: htmlRoot, selection: selection)
     }
 
     public static func validate(manifest: DevAppManifest) -> Result<DevAppManifest, DevAppRejectionReason> {
-        validate(manifest: manifest, roots: developmentRoots, bindingsFile: bindingsFile)
+        validate(manifest: manifest, roots: developmentRoots, bindingsFile: bindingsFile,
+                 selection: WorkshopLocation.active)
     }
 
     static func validate(manifest input: DevAppManifest, roots: [URL], bindingsFile: URL?,
-                         htmlRoot: URL = HTMLPreview.root)
+                         htmlRoot: URL = HTMLPreview.root, selection: WorkshopLocation.Selection? = nil)
         -> Result<DevAppManifest, DevAppRejectionReason> {
         var manifest = input
         guard (manifest.path as NSString).isAbsolutePath else { return .failure(.pathOutsideWorkshop) }
         let project: URL?
+        let strictIcon: Bool
         if manifest.kind == "html" {
             guard manifest.name != nil else { return .failure(.badName) }
-            guard let folder = HTMLPreview.project(for: manifest.path, under: htmlRoot) else {
+            strictIcon = true
+            guard let folder = HTMLPreview.project(for: manifest.path, under: htmlRoot)
+                    ?? selection?.project(for: manifest.path, html: true) else {
                 return .failure(.pathOutsideWorkshop)
             }
             guard HTMLPreview.readableFile(manifest.path) else { return .failure(.unreadable) }
             project = folder
         } else {
             guard manifest.kind == nil else { return .failure(.badMetadata) }
-            let url = URL(fileURLWithPath: manifest.path)
+            guard WorkshopCardQuery.acceptsApplication(path: manifest.path) else {
+                return .failure(.pathOutsideWorkshop)
+            }
+            let url = URL(fileURLWithPath: manifest.path, isDirectory: true)
             // Do not let a symlink at a bound path become an ordinary project on replacement.
             let components = url.pathComponents
             let inRoot = roots.contains { components.starts(with: $0.pathComponents) }
-            project = inRoot ? workshopProjectDirectory(for: url, roots: roots) : nil
+            let original = inRoot ? workshopProjectDirectory(for: url, roots: roots) : nil
+            if original == nil, let selected = selection?.project(for: manifest.path, html: false) {
+                guard permitsBundle(path: manifest.path, expectedID: nil) else { return .failure(.unreadable) }
+                strictIcon = true
+                project = selected
+            } else {
+                strictIcon = false
+                project = original
+            }
             if project == nil {
                 guard let bindingsFile,
                       permitsBinding(path: manifest.path, appID: manifest.appID, file: bindingsFile) else {
@@ -244,9 +261,8 @@ public enum DevApps {
         }
         if let icon = manifest.icon {
             guard let project, (icon as NSString).isAbsolutePath else { return .failure(.iconOutsideProject) }
-            // HTML requires an exact descendant and a regular file opened without
-            // following any links. The .app resolver allows in-project links.
-            let allowed = manifest.kind == "html"
+            // Only legacy project roots accept in-project icon links.
+            let allowed = strictIcon
                 ? HTMLPreview.allowsIcon(icon, in: project)
                 : isIcon(URL(fileURLWithPath: icon), insideProject: project)
             guard allowed else { return .failure(.iconOutsideProject) }
@@ -268,19 +284,35 @@ public enum DevApps {
               Set(bindings.map(\.path)).count == bindings.count,
               bindings.contains(where: { $0.path == path && $0.bundleID == appID }) else { return false }
 
+        return permitsBundle(path: path, expectedID: appID)
+    }
+
+    private static func permitsBundle(path: String, expectedID: String?) -> Bool {
+        // Installed applications may belong to root. A selected development
+        // directory grants access only to the user's own builds.
+        let personal = expectedID == nil
+        if personal {
+            let contents = URL(fileURLWithPath: path + "/Contents", isDirectory: true)
+            let executables = contents.appendingPathComponent("MacOS", isDirectory: true)
+            guard (try? ProfileStorage.Directory.openExisting(contents)) != nil,
+                  (try? ProfileStorage.Directory.openExisting(executables)) != nil else { return false }
+        }
         // Bundle(url:) may cache values across updates, so read the plist afresh.
-        guard let plist = regularFile(path + "/Contents/Info.plist", limit: 1024 * 1024),
+        guard let plist = regularFile(path + "/Contents/Info.plist", limit: 1024 * 1024, personal: personal),
               let info = try? PropertyListDecoder().decode(BundleInfo.self, from: plist),
-              info.CFBundlePackageType == "APPL", info.CFBundleIdentifier == appID,
-              !info.CFBundleExecutable.isEmpty, !info.CFBundleExecutable.contains("/"),
+              info.CFBundlePackageType == "APPL", !info.CFBundleIdentifier.isEmpty,
+              expectedID == nil || info.CFBundleIdentifier == expectedID,
+              !info.CFBundleExecutable.isEmpty, !info.CFBundleExecutable.utf8.contains(UInt8(ascii: "/")),
               info.CFBundleExecutable.rangeOfCharacter(from: .controlCharacters) == nil else { return false }
         let binary = path + "/Contents/MacOS/" + info.CFBundleExecutable
         let fd = open(binary, O_RDONLY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW_ANY)
         guard fd >= 0 else { return false }
         defer { close(fd) }
         var attributes = stat()
-        return fstat(fd, &attributes) == 0 && attributes.st_mode & S_IFMT == S_IFREG
-            && attributes.st_size > 0 && access(binary, X_OK) == 0
+        guard fstat(fd, &attributes) == 0, attributes.st_mode & S_IFMT == S_IFREG,
+              attributes.st_size > 0, access(binary, X_OK) == 0 else { return false }
+        return !personal || (attributes.st_uid == geteuid() && attributes.st_nlink == 1
+                             && attributes.st_mode & 0o022 == 0)
     }
 
     private struct BundleInfo: Decodable {
@@ -291,13 +323,15 @@ public enum DevApps {
 
     /// Do not follow links in any component. O_NONBLOCK also prevents waiting
     /// on a FIFO before we can check the actual descriptor.
-    private static func regularFile(_ path: String, limit: Int, ownerOnly: Bool = false) -> Data? {
+    private static func regularFile(_ path: String, limit: Int, ownerOnly: Bool = false,
+                                    personal: Bool = false) -> Data? {
         let fd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW_ANY)
         guard fd >= 0 else { return nil }
         defer { close(fd) }
         var attributes = stat()
         guard fstat(fd, &attributes) == 0, attributes.st_mode & S_IFMT == S_IFREG,
               attributes.st_nlink == 1, attributes.st_size > 0, attributes.st_size <= limit else { return nil }
+        if personal && (attributes.st_uid != geteuid() || attributes.st_mode & 0o022 != 0) { return nil }
         if ownerOnly {
             let mode = attributes.st_mode & 0o7777
             guard attributes.st_uid == geteuid(), mode == 0o600 || mode == 0o400 else { return nil }
@@ -334,10 +368,16 @@ public enum DevApps {
     ///
     /// Папка проекта нужна дальше: иконка из манифеста обязана лежать внутри неё.
     public static func workshopProjectDirectory(for url: URL) -> URL? {
-        if url.isFileURL, let project = HTMLPreview.project(for: url.path, under: HTMLPreview.root) {
-            return permitsHTMLPreview(at: url) ? project : nil
+        guard url.isFileURL else { return nil }
+        let selection = WorkshopLocation.active
+        if url.pathExtension == "html" {
+            guard permitsHTMLPreview(at: url, under: HTMLPreview.root, selection: selection) else { return nil }
+            return HTMLPreview.project(for: url.path, under: HTMLPreview.root)
+                ?? selection?.project(for: url.path, html: true)
         }
-        return workshopProjectDirectory(for: url, roots: developmentRoots)
+        if developmentRoots.contains(where: { url.pathComponents.starts(with: $0.pathComponents) }),
+           let project = workshopProjectDirectory(for: url, roots: developmentRoots) { return project }
+        return selection?.project(for: url.path, html: false)
     }
 
     private static func workshopProjectDirectory(for url: URL, roots: [URL]) -> URL? {
@@ -403,6 +443,8 @@ public enum DevApps {
         Для уже установленной программы начни с раздела «Привязка установленной сборки».
         Для сборки в проекте перейди к разделу «Подготовь одну карточку».
         Для проекта без .app открой «Веб-прототип без приложения».
+        Дополнительную папку проектов выбирает сам пользователь в настройках.
+        Переносить файлы разработки в папку данных Сетки не нужно.
         Видимость полки проверяй командой workshop status из встроенного setka-cli.
         Проверь манифест вне DevApps командой validate-manifest. В эту папку пишет
         только редактор полки. Запись вызывает сканирование и меняет состояние Сетки.

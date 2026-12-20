@@ -30,6 +30,15 @@ jobs:
           done
           "$app/Contents/MacOS/setka-cli" theme help | grep -q 'theme preview'
           "$app/Contents/MacOS/setka-cli" about | grep -q 'https://lanaorchestra.com/'
+          "$app/Contents/MacOS/setka-cli" storage help | grep -q 'storage preview'
+      - name: Проверить установочный образ
+        run: |
+          set -euo pipefail
+          version="$(plutil -extract CFBundleShortVersionString raw Support/Info.plist)"
+          build="$(plutil -extract CFBundleVersion raw Support/Info.plist)"
+          if [[ "$(plutil -extract SetkaBuildStage raw Support/Info.plist)" == beta ]]; then
+            Support/build-dmg.sh "$PWD/dist/Setka.app" "$RUNNER_TEMP/Setka-$version-beta.$build-arm64.dmg"
+          fi
       - name: Сверить тег и локальный пакет
         if: github.ref_type == 'tag'
         run: |
@@ -67,6 +76,7 @@ jobs:
           test "$(uname -m)" = arm64
           Support/build-app.sh
           archive="$RUNNER_TEMP/Setka-$version-beta.$build-arm64.zip"
+          Support/build-dmg.sh "$PWD/dist/Setka.app" "${archive%.zip}.dmg"
           ditto -c -k --norsrc --keepParent dist/Setka.app "$archive"
           unpacked="$(mktemp -d "$RUNNER_TEMP/beta.XXXXXX")"
           ditto -x -k "$archive" "$unpacked"
@@ -86,10 +96,10 @@ jobs:
           archive="$RUNNER_TEMP/Setka-${GITHUB_REF_NAME#v}-arm64.zip"
           test "$(gh api "repos/$GITHUB_REPOSITORY" --jq .private)" = true
           test "$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_REF_NAME" --jq .sha)" = "$(git rev-parse HEAD)"
-          digest="$(shasum -a 256 "$archive" | cut -d ' ' -f1)"
+          image="${archive%.zip}.dmg"
           notes="$RUNNER_TEMP/setka-release.md"
           cat > "$notes" <<'NOTES'
-          Для Mac с Apple Silicon и macOS 26 или новее. Цвета и тени можно менять в настройках или с помощью агента. На новой установке для проверки следующих бет выбери канал «Бета». Замена приложения вручную.
+          Для Mac с Apple Silicon и macOS 26 или новее. Скачай DMG, открой его и перетащи Сетку в «Программы». ZIP содержит ту же Сетку. В «Хранении данных» можно выбрать папки и перенести раскладку и оформление между Mac. На новой установке для проверки следующих бет выбери канал «Бета». Замена приложения вручную.
 
           **Перед загрузкой** ознакомься с [условиями личного некоммерческого использования](https://github.com/ColdPh0eniX/Setka/blob/main/LICENSE). Для коммерческого использования нужно отдельное письменное разрешение.
 
@@ -97,6 +107,9 @@ jobs:
 
           [Установка и настройка](https://github.com/ColdPh0eniX/Setka#readme) · [Инструкции для агента](https://github.com/ColdPh0eniX/Setka/blob/main/AGENTS.md)
           NOTES
-          printf '\nSHA-256 `%s` для `%s`\n' "$digest" "$(basename "$archive")" >> "$notes"
-          gh release create "$GITHUB_REF_NAME" "$archive" --repo "$GITHUB_REPOSITORY" \
+          for artifact in "$image" "$archive"; do
+            digest="$(shasum -a 256 "$artifact" | cut -d ' ' -f1)"
+            printf '\nSHA-256 `%s` для `%s`\n' "$digest" "$(basename "$artifact")" >> "$notes"
+          done
+          gh release create "$GITHUB_REF_NAME" "$image" "$archive" --repo "$GITHUB_REPOSITORY" \
             --verify-tag --prerelease --notes-file "$notes" --title "Сетка ${GITHUB_REF_NAME#v}"
