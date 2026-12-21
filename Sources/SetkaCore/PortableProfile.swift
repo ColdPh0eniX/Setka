@@ -71,7 +71,8 @@ public enum PortableProfile {
             result.edgeFlipDelay = edgeFlipDelay
             result.reduceMotion = reduceMotion
             guard result == result.clamped() else {
-                throw Failure("В профиле недопустимые размеры или настройки сетки.")
+                throw Failure(L10n.text("В профиле недопустимые размеры или настройки сетки.",
+                                        "The profile contains invalid grid dimensions or settings."))
             }
             return result
         }
@@ -91,7 +92,8 @@ public enum PortableProfile {
               !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
               name.rangeOfCharacter(from: .controlCharacters) == nil,
               !name.contains("/"), !name.contains("\\") else {
-            throw Failure("Проверь названия страниц и папок. Убери пути и управляющие символы.")
+            throw Failure(L10n.text("Проверь названия страниц и папок. Убери пути и управляющие символы.",
+                                    "Check page and folder names. Remove file paths and control characters."))
         }
     }
 
@@ -128,7 +130,10 @@ public enum PortableProfile {
                 guard let id = catalog.byPath[path], used.insert(id).inserted else { return nil }
                 return Entry(bundleID: id)
             case .group(let group):
-                guard depth < 2 else { throw Failure("Поддерживаются только два уровня папок.") }
+                guard depth < 2 else {
+                    throw Failure(L10n.text("Поддерживаются только два уровня папок.",
+                                            "Folders can be nested only two levels deep."))
+                }
                 let children = try group.children.compactMap { try convert($0, depth: depth + 1) }
                 guard !children.isEmpty else { return nil }
                 try checkName(group.name)
@@ -150,8 +155,14 @@ public enum PortableProfile {
                                    nodes: Array(nodes.dropFirst(start).prefix(capacity))))
             }
         }
-        guard !used.isEmpty else { throw Failure("Нет приложений с однозначным идентификатором для переноса.") }
-        guard pages.count <= 1024 else { throw Failure("В профиле слишком много страниц.") }
+        guard !used.isEmpty else {
+            throw Failure(L10n.text("Нет приложений с однозначным идентификатором для переноса.",
+                                    "No apps have a unique identifier for this transfer."))
+        }
+        guard pages.count <= 1024 else {
+            throw Failure(L10n.text("В профиле слишком много страниц.",
+                                    "The profile contains too many pages."))
+        }
         settings.homePage = home
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
@@ -163,7 +174,9 @@ public enum PortableProfile {
     // Bound recursive decoding up front. The deepest valid object is an app
     // inside two folders. Count object fields outside strings, including repeats.
     private static func fieldCount(_ data: Data) throws -> Int {
-        guard data.count <= maximumBytes else { throw Failure("Размер профиля превышает 1 МБ.") }
+        guard data.count <= maximumBytes else {
+            throw Failure(L10n.text("Размер профиля превышает 1 МБ.", "The profile exceeds the 1 MB limit."))
+        }
         var depth = 0, objects = 0, fields = 0
         var inString = false, escaped = false
         for byte in data {
@@ -176,11 +189,13 @@ public enum PortableProfile {
                 depth += 1
                 if byte == 123 { objects += 1 }
                 guard depth <= 9 && objects <= 12_000 else {
-                    throw Failure("Слишком много элементов или уровней вложенности в профиле.")
+                    throw Failure(L10n.text("Слишком много элементов или уровней вложенности в профиле.",
+                                            "The profile contains too many items or levels of nesting."))
                 }
             case 125, 93: depth -= 1
             case 58: fields += 1
-            case 0: throw Failure("Профиль должен быть в кодировке UTF-8.")
+            case 0: throw Failure(L10n.text("Профиль должен быть в кодировке UTF-8.",
+                                            "The profile must use UTF-8 encoding."))
             default: break
             }
         }
@@ -191,16 +206,19 @@ public enum PortableProfile {
         let count = try fieldCount(data)
         guard let document = try? JSONDecoder().decode(Document.self, from: data),
               document.format == "ru.setka.portable", document.version == 1 else {
-            throw Failure("Файл повреждён или версия профиля Сетки не поддерживается.")
+            throw Failure(L10n.text("Файл повреждён или версия профиля Сетки не поддерживается.",
+                                    "The file is damaged or Setka doesn’t support this profile version."))
         }
         // Every encoded field must come from the input. Synthesized Codable
         // omits unknown, duplicate and null fields. Reject any such loss.
         guard try fieldCount(JSONEncoder().encode(document)) == count else {
-            throw Failure("В профиле есть неизвестные, повторяющиеся или пустые поля.")
+            throw Failure(L10n.text("В профиле есть неизвестные, повторяющиеся или пустые поля.",
+                                    "The profile contains unknown, duplicate, or empty fields."))
         }
         var settings = try document.settings.applying(to: current.settings)
         guard document.pages.count <= 1024, document.pages.indices.contains(settings.homePage) else {
-            throw Failure("Проверь количество страниц и номер главной страницы.")
+            throw Failure(L10n.text("Проверь количество страниц и номер главной страницы.",
+                                    "Check the page count and the home page number."))
         }
         let capacity = settings.columns * settings.rows
         let catalog = Catalog(apps)
@@ -214,12 +232,14 @@ public enum PortableProfile {
             if let id = entry.bundleID {
                 guard entry.name == nil, entry.children == nil, validID(id),
                       ids.insert(id.lowercased()).inserted else {
-                    throw Failure("Неверный или повторяющийся идентификатор приложения в профиле.")
+                    throw Failure(L10n.text("Неверный или повторяющийся идентификатор приложения в профиле.",
+                                            "The profile contains an invalid or duplicate app identifier."))
                 }
                 if let path = catalog.byID[id.lowercased()] { matched.insert(path) }
             } else {
                 guard depth < 2, let name = entry.name, let children = entry.children, !children.isEmpty else {
-                    throw Failure("Проверь содержимое и вложенность папок в профиле.")
+                    throw Failure(L10n.text("Проверь содержимое и вложенность папок в профиле.",
+                                            "Check the contents and nesting of folders in the profile."))
                 }
                 try checkName(name)
                 for child in children { try validate(child, depth: depth + 1) }
@@ -228,12 +248,14 @@ public enum PortableProfile {
         for page in document.pages {
             try checkName(page.name)
             guard page.nodes.count <= capacity, !page.nodes.isEmpty || page.name != nil else {
-                throw Failure("Содержимое страницы не соответствует размерам сетки.")
+                throw Failure(L10n.text("Содержимое страницы не соответствует размерам сетки.",
+                                        "The page contents don’t fit the grid."))
             }
             for entry in page.nodes { try validate(entry, depth: 0) }
         }
         guard !matched.isEmpty else {
-            throw Failure("На этом Mac нет однозначных совпадений с профилем. Раскладка сохранена.")
+            throw Failure(L10n.text("На этом Mac нет однозначных совпадений с профилем. Раскладка сохранена.",
+                                    "Setka couldn’t find any exact matches on this Mac. Your layout is unchanged."))
         }
 
         var remaining = Set(catalog.paths).subtracting(matched)

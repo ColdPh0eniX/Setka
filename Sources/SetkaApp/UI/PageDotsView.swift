@@ -1,4 +1,5 @@
 import SwiftUI
+import SetkaCore
 
 struct PageDotsView: View {
     @Environment(\.setkaPalette) private var theme
@@ -18,7 +19,8 @@ struct PageDotsView: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("Страница \(index + 1) из \(count)")
+                .accessibilityLabel(L10n.text("Страница \(index + 1) из \(count)",
+                                              "Page \(index + 1) of \(count)"))
                 .accessibilityAddTraits(index == page ? .isSelected : [])
             }
         }

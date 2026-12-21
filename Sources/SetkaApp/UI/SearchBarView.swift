@@ -1,4 +1,5 @@
 import SwiftUI
+import SetkaCore
 
 /// Строка поиска: настоящее поле ввода. Печатать можно и «с ходу» —
 /// фокус ставится при показе оверлея и по клику.
@@ -8,22 +9,23 @@ struct SearchBarView: View {
     @FocusState private var focused: Bool
 
     var body: some View {
+        let prompt = L10n.text("Поиск", "Search")
         HStack(spacing: 8) {
             Image(systemName: "magnifyingglass")
                 .font(.system(size: 13, weight: .medium))
                 .foregroundStyle(theme.textDim)
 
-            TextField("Поиск", text: $state.searchQuery, prompt: Text(verbatim: ""))
+            TextField(prompt, text: $state.searchQuery, prompt: Text(verbatim: ""))
                 .textFieldStyle(.plain)
                 .font(.ui(14))
                 .foregroundStyle(theme.text)
                 .tint(theme.accent)
-                .accessibilityLabel("Поиск")
+                .accessibilityLabel(prompt)
                 .focused($focused)
                 .frame(width: 210, height: 22)
                 .overlay(alignment: .leading) {
                     if state.searchQuery.isEmpty {
-                        Text("Поиск")
+                        Text(prompt)
                             .font(.ui(14))
                             .foregroundStyle(theme.textDim)
                             .padding(.leading, 5)
@@ -41,19 +43,21 @@ struct SearchBarView: View {
                     .foregroundStyle(theme.textDim)
             }
             .buttonStyle(.plain)
+            .accessibilityLabel(L10n.text("Очистить поиск", "Clear search"))
+            .accessibilityHidden(state.searchQuery.isEmpty)
             .opacity(state.searchQuery.isEmpty ? 0 : 1)
         }
         .padding(.horizontal, 14)
         .frame(height: 34)
-        .background(Capsule().fill(theme.surface.opacity(0.82)))
+        .background(Capsule(style: .circular).fill(theme.surface.opacity(0.82)))
         .overlay(
             // Грань стекла: тонкая линия, при активном поиске — шампань.
-            Capsule().strokeBorder(
+            Capsule(style: .circular).strokeBorder(
                 state.searchQuery.isEmpty ? theme.line : theme.accent.opacity(0.6),
                 lineWidth: 1
             )
         )
-        .contentShape(Capsule())
+        .contentShape(Capsule(style: .circular))
         .onTapGesture { focused = true }
         .onChange(of: state.overlayIsVisible && !state.showingWelcome && !state.showingInfo &&
                   !state.showPageManager && state.settingsPreview == nil, initial: true) { _, available in

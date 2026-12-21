@@ -68,13 +68,13 @@ struct GroupIconView: View {
         .onHover { hovering = $0 }
         .onTapGesture { state.openGroupID = group.id }
         .contextMenu {
-            Button("Открыть") { state.openGroupID = group.id }
-            Button("Разгруппировать") { state.ungroup(id: group.id) }
+            Button(L10n.text("Открыть", "Open")) { state.openGroupID = group.id }
+            Button(L10n.text("Разгруппировать", "Ungroup")) { state.ungroup(id: group.id) }
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(group.name)
         .accessibilityAddTraits(.isButton)
-        .accessibilityHint("Открыть папку")
+        .accessibilityHint(L10n.text("Открыть папку", "Open folder"))
         .accessibilityAction { state.openGroupID = group.id }
         .accessibilityHidden(!pageAccessibilityVisible || isBeingDragged)
         .task(id: "\(group.allAppPaths.prefix(mini * mini).joined())|\(mini)|\(state.iconRevision)") {

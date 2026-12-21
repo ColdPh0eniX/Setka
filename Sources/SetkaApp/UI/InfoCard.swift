@@ -45,19 +45,22 @@ struct InfoCard: View {
     @Environment(\.setkaPalette) private var theme
     @AccessibilityFocusState private var titleFocused: Bool
     var icon: NSImage?
-    var version: String = BetaUpdates.installedVersion
+    var version: String? = nil
     var showTour: () -> Void
     var close: () -> Void
 
     var body: some View {
+        let lana = Text(L10n.text("Лана", "Lana")).foregroundStyle(Theme.orchestra.champagne)
+        let orchestra = Text(L10n.text("Оркестра", "Orchestra")).foregroundStyle(Theme.orchestra.accent)
         VStack(alignment: .leading, spacing: 15) {
             HStack(spacing: 12) {
                 SetkaBadge(icon: icon)
                 VStack(alignment: .leading, spacing: 3) {
-                    Text("Сетка").font(.ui(24, .semibold)).foregroundStyle(theme.text)
+                    Text(SetkaIntroduction.name).font(.ui(24, .semibold)).foregroundStyle(theme.text)
                         .accessibilityAddTraits(.isHeader)
                         .accessibilityFocused($titleFocused)
-                    Text("Версия \(version)").font(.ui(12)).foregroundStyle(theme.textDim)
+                    Text("\(L10n.text("Версия", "Version")) \(version ?? BetaUpdates.installedVersion)")
+                        .font(.ui(12)).foregroundStyle(theme.textDim)
                 }
                 Spacer(minLength: 0)
                 Button(action: close) {
@@ -68,8 +71,8 @@ struct InfoCard: View {
                 }
                 .buttonStyle(.plain)
                 .foregroundStyle(theme.textDim)
-                .accessibilityLabel("Закрыть сведения о Сетке")
-                .help("Закрыть (Esc)")
+                .accessibilityLabel(L10n.text("Закрыть сведения о Сетке", "Close About Setka"))
+                .help(L10n.text("Закрыть (Esc)", "Close (Esc)"))
                 .frame(height: 52, alignment: .top)
             }
             Text(SetkaIntroduction.purpose)
@@ -78,7 +81,7 @@ struct InfoCard: View {
             VStack(alignment: .leading, spacing: 3) {
                 Text(SetkaIntroduction.credit)
                     .font(.ui(13, .medium)).foregroundStyle(theme.textDim)
-                Text("\(Text("Лана").foregroundStyle(Theme.orchestra.champagne)) \(Text("Оркестра").foregroundStyle(Theme.orchestra.accent))")
+                Text("\(lana) \(orchestra)")
                     .font(.ui(27, .bold)).lineLimit(1).minimumScaleFactor(0.8)
                     .accessibilityLabel(SetkaIntroduction.brand)
             }
@@ -88,7 +91,7 @@ struct InfoCard: View {
                 .foregroundStyle(theme.textDim)
                 .fixedSize(horizontal: false, vertical: true)
             Button(action: showTour) {
-                Label("Показать, как пользоваться", systemImage: "questionmark.circle")
+                Label(L10n.text("Показать, как пользоваться", "Take the tour"), systemImage: "questionmark.circle")
                     .font(.ui(13, .semibold))
                     .foregroundStyle(theme.accentLight)
                     .frame(maxWidth: .infinity, minHeight: 36)
@@ -107,7 +110,7 @@ struct InfoCard: View {
                         }.foregroundStyle(theme.accent)
                     }
                     .buttonStyle(.plain)
-                    .accessibilityLabel("Открыть сайт Мастерской в браузере")
+                    .accessibilityLabel(L10n.text("Открыть сайт Мастерской в браузере", "Open the Workshop website in your browser"))
                 }
             }.font(.ui(12, .medium))
         }
@@ -119,6 +122,6 @@ struct InfoCard: View {
         .shadow(color: theme.shadow(0.3), radius: 24, y: 8)
         .onAppear { titleFocused = true }
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("О Сетке")
+        .accessibilityLabel(L10n.text("О Сетке", "About Setka"))
     }
 }

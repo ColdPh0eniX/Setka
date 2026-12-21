@@ -82,14 +82,14 @@ struct AppIconView: View {
         .onHover { hovering = $0 }
         .onTapGesture { state.launch(item) }
         .contextMenu {
-            Button("Показать в Finder") {
+            Button(L10n.text("Показать в Finder", "Show in Finder")) {
                 NSWorkspace.shared.activateFileViewerSelecting([item.url])
             }
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(item.name)
         .accessibilityAddTraits(.isButton)
-        .accessibilityHint("Запустить приложение")
+        .accessibilityHint(L10n.text("Запустить приложение", "Open app"))
         .accessibilityAction { state.launch(item) }
         .accessibilityHidden(!pageAccessibilityVisible || isBeingDragged)
         .task(id: "\(item.path)-\(item.customIconPath ?? "")-\(Int(iconBucket))|\(state.iconRevision)") {

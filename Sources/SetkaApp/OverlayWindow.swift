@@ -1,4 +1,5 @@
 import AppKit
+import SetkaCore
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -186,8 +187,8 @@ final class OverlayController: NSObject, NSWindowDelegate {
         let picker = NSOpenPanel()
         picker.allowedContentTypes = [.image]
         picker.allowsMultipleSelection = false
-        picker.message = "Выберите фоновое изображение"
-        picker.prompt = "Выбрать"
+        picker.message = L10n.text("Выберите фоновое изображение", "Choose a background image")
+        picker.prompt = L10n.text("Выбрать", "Choose")
         presentFilePicker(picker) { url in
             guard AppState.shared.settingsPreview != nil else { return }
             AppState.shared.setBackgroundImage(path: url.path)

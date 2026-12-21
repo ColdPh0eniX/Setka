@@ -18,11 +18,21 @@ public struct WorkshopLocation: Sendable {
 
         var errorDescription: String? {
             switch self {
-            case .unsafe: "Выбери отдельную личную папку проектов без ссылок и общего доступа на запись."
-            case .overlap: "Папка проектов и папка данных Сетки должны быть раздельными."
-            case .replaced: "Папка проектов недоступна или заменена. Подключи диск или выбери папку заново."
-            case .damaged: "Не удалось проверить сохранённый выбор папки проектов. Сбрось выбор и повтори."
-            case .write: "Не удалось сохранить выбор папки проектов. Проверь права на папку данных Сетки."
+            case .unsafe:
+                L10n.text("Выбери отдельную личную папку проектов без ссылок и общего доступа на запись.",
+                          "Choose a separate projects folder with no links in its path. Only you should have write access.")
+            case .overlap:
+                L10n.text("Папка проектов и папка данных Сетки должны быть раздельными.",
+                          "Keep the projects folder and the Setka data folder separate.")
+            case .replaced:
+                L10n.text("Папка проектов недоступна или заменена. Подключи диск или выбери папку заново.",
+                          "The projects folder is unavailable or has been replaced. Connect the drive or select the folder again.")
+            case .damaged:
+                L10n.text("Не удалось проверить сохранённый выбор папки проектов. Сбрось выбор и повтори.",
+                          "Couldn’t verify the saved projects folder. Disconnect the folder and choose it again.")
+            case .write:
+                L10n.text("Не удалось сохранить выбор папки проектов. Проверь права на папку данных Сетки.",
+                          "Couldn’t save your choice of projects folder. Check your permissions for the Setka data folder.")
             }
         }
     }

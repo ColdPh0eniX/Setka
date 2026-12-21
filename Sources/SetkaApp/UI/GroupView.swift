@@ -80,7 +80,7 @@ struct GroupView: View {
                         HStack(spacing: 3) {
                             Image(systemName: "chevron.left")
                                 .font(.system(size: 12, weight: .semibold))
-                            Text("Назад")
+                            Text(L10n.text("Назад", "Back"))
                                 .font(.ui(12.5))
                         }
                         .foregroundStyle(theme.textDim)
@@ -95,7 +95,7 @@ struct GroupView: View {
     private var nameView: some View {
         Group {
             if editingName {
-                TextField("Название группы", text: $draftName)
+                TextField(L10n.text("Название группы", "Folder name"), text: $draftName)
                     .textFieldStyle(.plain)
                     .font(.display(22, .semibold))
                     .foregroundStyle(theme.text)

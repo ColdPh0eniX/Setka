@@ -28,18 +28,18 @@ public struct ThemeStyle: Codable, Equatable, Sendable {
     }
 
     public var validationError: String? {
-        guard (0...100).contains(shadow) else { return "Выбери интенсивность теней от 0 до 100." }
+        guard (0...100).contains(shadow) else { return L10n.text("Выбери интенсивность теней от 0 до 100.", "Choose a shadow intensity between 0 and 100.") }
         guard let bg = Self.luminance(background), let panel = Self.luminance(surface),
               let fg = Self.luminance(text), let tint = Self.luminance(accent) else {
-            return "Для цвета нужны # и шесть цифр или букв A–F, например #CFA9FA."
+            return L10n.text("Для цвета нужны # и шесть цифр или букв A–F, например #CFA9FA.", "Use # followed by six digits or letters A to F, such as #CFA9FA.")
         }
         let brightest = max(bg, panel)
-        guard brightest <= 0.12 else { return "Затемни фон и панели для тёмной темы." }
+        guard brightest <= 0.12 else { return L10n.text("Затемни фон и панели для тёмной темы.", "Use a darker background and panels for this theme.") }
         guard (fg + 0.05) / (brightest + 0.05) >= 4.5 else {
-            return "Текст плохо виден. Сделай его светлее или затемни фон и панели."
+            return L10n.text("Текст плохо виден. Сделай его светлее или затемни фон и панели.", "For better contrast, lighten the text or darken the background and panels.")
         }
         guard tint >= 0.18, (tint + 0.05) / (brightest + 0.05) >= 4.5 else {
-            return "Акцент плохо виден. Выбери более светлый оттенок или затемни фон и панели."
+            return L10n.text("Акцент плохо виден. Выбери более светлый оттенок или затемни фон и панели.", "For better contrast, lighten the accent or darken the background and panels.")
         }
         return nil
     }

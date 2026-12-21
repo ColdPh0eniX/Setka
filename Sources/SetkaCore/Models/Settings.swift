@@ -37,6 +37,7 @@ public struct Settings: Codable, Equatable, Sendable {
         case graphite, orchestra
     }
 
+    public var interfaceLanguage: InterfaceLanguage = .system
     public var appearance: Appearance
     public var customTheme: ThemeStyle?
     public var themeStyle: ThemeStyle { customTheme ?? .preset(appearance) }
@@ -88,12 +89,14 @@ public struct Settings: Codable, Equatable, Sendable {
     // файл со старым ключом разбирается без ошибки и ничего не сбрасывает.
     private enum CodingKeys: String, CodingKey {
         case columns, rows, iconSize, background, reduceMotion, showMenuBarIcon,
-             groupMiniGrid, edgeFlipDelay, homePage, showWorkshop, appearance, workshopIconSize, customTheme
+             groupMiniGrid, edgeFlipDelay, homePage, showWorkshop, appearance, workshopIconSize, customTheme, interfaceLanguage
     }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         let defaults = Settings()
+        // Unknown/invalid locale tags should not discard a valid profile.
+        interfaceLanguage = (try? c.decode(InterfaceLanguage.self, forKey: .interfaceLanguage)) ?? .system
         appearance = try c.decodeIfPresent(String.self, forKey: .appearance)
             .flatMap(Appearance.init(rawValue:)) ?? defaults.appearance
         // A bad palette in a manually edited file must not discard the grid.
@@ -128,6 +131,7 @@ public struct Settings: Codable, Equatable, Sendable {
         try c.encode(homePage, forKey: .homePage)
         try c.encode(showWorkshop, forKey: .showWorkshop)
         let defaults = Settings()
+        if interfaceLanguage != .system { try c.encode(interfaceLanguage, forKey: .interfaceLanguage) }
         try c.encodeIfPresent(customTheme, forKey: .customTheme)
         if appearance != defaults.appearance { try c.encode(appearance, forKey: .appearance) }
         if workshopIconSize != defaults.workshopIconSize {

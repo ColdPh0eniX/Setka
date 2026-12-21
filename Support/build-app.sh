@@ -35,16 +35,24 @@ cp "$BIN/setka-cli" "$BUNDLE/Contents/MacOS/setka-cli"
 [[ -d "$BIN/Setka_SetkaApp.bundle" ]] || { echo 'SwiftPM resource bundle is missing' >&2; exit 1; }
 cp -R "$BIN/Setka_SetkaApp.bundle" "$BUNDLE/Contents/Resources/"
 cp "$ROOT/Support/Info.plist" "$BUNDLE/Contents/Info.plist"
-for doc in LICENSE README.md AGENTS.md GUIDE.md WORKSHOP_STANDARD.md THIRD_PARTY.md PUBLICATION.md EXPERIENCE.md; do
+for doc in LICENSE README.md README.en.md AGENTS.md AGENTS.en.md GUIDE.md GUIDE.en.md WORKSHOP_STANDARD.md THIRD_PARTY.md PUBLICATION.md EXPERIENCE.md; do
   [[ -s "$ROOT/$doc" && ! -L "$ROOT/$doc" ]] || { echo "Missing or linked document: $doc" >&2; exit 1; }
   cp "$ROOT/$doc" "$BUNDLE/Contents/Resources/$doc"
 done
-# Keep the physical package name stable. The brand stays the same in both locales.
+mkdir -p "$BUNDLE/Contents/Resources/docs/images"
+for artwork in banner-ru banner-en shelf-ru shelf-en; do
+  image="$ROOT/docs/images/$artwork.png"
+  [[ -s "$image" && ! -L "$image" ]] || { echo "Missing or linked image: $artwork" >&2; exit 1; }
+  cp "$image" "$BUNDLE/Contents/Resources/docs/images/"
+done
+# Keep the physical package name stable. Finder and the Dock use the system language.
 for locale in ru en; do
   loc="$BUNDLE/Contents/Resources/$locale.lproj"
   mkdir -p "$loc"
-  plutil -convert binary1 -o "$loc/InfoPlist.strings" "$ROOT/Support/ru.lproj/InfoPlist.strings"
-  test "$(plutil -extract CFBundleDisplayName raw "$loc/InfoPlist.strings")" = "Сетка"
+  plutil -convert binary1 -o "$loc/InfoPlist.strings" "$ROOT/Support/$locale.lproj/InfoPlist.strings"
+  expected="Сетка"
+  if [[ "$locale" == en ]]; then expected="Setka"; fi
+  test "$(plutil -extract CFBundleDisplayName raw "$loc/InfoPlist.strings")" = "$expected"
 done
 plutil -lint "$BUNDLE/Contents/Info.plist" >/dev/null
 ICONSET="$STAGE/Setka.iconset"

@@ -18,14 +18,30 @@ public struct ProfileStorage: Sendable {
 
         var errorDescription: String? {
             switch self {
-            case .unsafe: "Выбери личную папку с правом записи, без ссылок и общего доступа на запись."
-            case .unavailable: "Папка Сетки недоступна или заменена. Подключи диск или верни локальную копию."
-            case .overlap: "Выбери папку отдельно от проектов и служебных данных Сетки."
-            case .occupied: "В папке Setka уже есть другие данные. Выбери другую папку."
-            case .changed: "Данные Сетки изменились. Проверь настройки и раскладку перед переносом."
-            case .damaged: "Не удалось проверить сохранённые данные Сетки."
-            case .busy: "Сетка уже переносит данные. Попробуй ещё раз."
-            case .write: "Не удалось записать и проверить копию. Проверь права и свободное место."
+            case .unsafe:
+                L10n.text("Выбери личную папку с правом записи, без ссылок и общего доступа на запись.",
+                          "Choose a folder only you can write to, with no links in its path.")
+            case .unavailable:
+                L10n.text("Папка Сетки недоступна или заменена. Подключи диск или верни локальную копию.",
+                          "The Setka folder is unavailable or has been replaced. Connect the drive or restore the local copy.")
+            case .overlap:
+                L10n.text("Выбери папку отдельно от проектов и служебных данных Сетки.",
+                          "Choose a folder separate from your projects and Setka’s local data.")
+            case .occupied:
+                L10n.text("В папке Setka уже есть другие данные. Выбери другую папку.",
+                          "The Setka folder already contains other data. Choose a different folder.")
+            case .changed:
+                L10n.text("Данные Сетки изменились. Проверь настройки и раскладку перед переносом.",
+                          "Your Setka data has changed. Review your settings and layout before moving the profile.")
+            case .damaged:
+                L10n.text("Не удалось проверить сохранённые данные Сетки.",
+                          "Couldn’t verify your saved Setka data.")
+            case .busy:
+                L10n.text("Сетка уже переносит данные. Попробуй ещё раз.",
+                          "Setka is already moving data. Try again in a moment.")
+            case .write:
+                L10n.text("Не удалось записать и проверить копию. Проверь права и свободное место.",
+                          "Couldn’t save and verify the copy. Check your permissions and available disk space.")
             }
         }
     }

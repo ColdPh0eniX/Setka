@@ -26,15 +26,15 @@ public enum SetkaOperation: String, Codable, Sendable, CaseIterable {
     /// Название для квитанции — слова приложения, не модели.
     public var title: String {
         switch self {
-        case .layout: return "Раскладка изменена"
-        case .settings: return "Настройки применены"
-        case .rescan: return "Пересканирование приложений"
-        case .reloadLayout: return "Раскладка перечитана с диска"
-        case .reloadSettings: return "Настройки перечитаны с диска"
-        case .rebuildAlphabetical: return "Перестройка по алфавиту"
-        case .rebuildByCategories: return "Перестройка по категориям"
-        case .importProfile: return "Профиль импортирован"
-        case .undo: return "Откат"
+        case .layout: return L10n.text("Раскладка изменена", "Layout changed")
+        case .settings: return L10n.text("Настройки применены", "Settings applied")
+        case .rescan: return L10n.text("Пересканирование приложений", "App scan")
+        case .reloadLayout: return L10n.text("Раскладка перечитана с диска", "Layout reloaded")
+        case .reloadSettings: return L10n.text("Настройки перечитаны с диска", "Settings reloaded")
+        case .rebuildAlphabetical: return L10n.text("Перестройка по алфавиту", "Sort alphabetically")
+        case .rebuildByCategories: return L10n.text("Перестройка по категориям", "Group by category")
+        case .importProfile: return L10n.text("Профиль импортирован", "Profile imported")
+        case .undo: return L10n.text("Откат", "Undo")
         }
     }
 
@@ -76,8 +76,8 @@ public enum JournalResult: Sendable, Equatable {
     /// Для квитанции — снова наши слова, а не чужие.
     public var title: String {
         switch self {
-        case .success: return "выполнено"
-        case .refused(let refusal): return "отказано: \(refusal.rawValue)"
+        case .success: return L10n.text("выполнено", "completed")
+        case .refused(let refusal): return L10n.text("отказано: \(refusal.rawValue)", "declined: \(refusal.displayReason)")
         }
     }
 }
@@ -375,5 +375,21 @@ public enum UndoPlan {
         if let requestedEntryID, requestedEntryID != target.id { return .refuse(.expired) }
         guard target.stateAfter == currentStateHash else { return .refuse(.expired) }
         return .restore(target)
+    }
+}
+
+private extension IPCRefusal {
+    /// Display only. The journal and the wire protocol keep stable raw values.
+    var displayReason: String {
+        switch self {
+        case .noPermission: "permission denied"
+        case .limit: "limit reached"
+        case .required: "confirmation or reason required"
+        case .expired: "state changed"
+        case .corrupted: "data error"
+        case .busy: "busy"
+        case .noAuthority: "unsupported request"
+        case .timeout: "timed out"
+        }
     }
 }

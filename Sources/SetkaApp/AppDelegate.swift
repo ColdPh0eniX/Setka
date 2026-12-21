@@ -29,7 +29,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // и IPC-команды (setka show и др.) перестают отвечать.
         napActivity = ProcessInfo.processInfo.beginActivity(
             options: .background,
-            reason: "IPC-сервер Сетки должен отвечать при скрытом оверлее"
+            reason: L10n.text("IPC-сервер Сетки должен отвечать при скрытом оверлее", "Setka must respond to local commands while hidden")
         )
         DevApps.ensureDirectoryExists()
         // Токен коннектора — единственный способ для мозга Ланы назваться «лана».
@@ -86,6 +86,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let overlay = OverlayController.shared
 
         switch request.command {
+        case .language:
+            guard let operation = request.language else { return .refused(.noAuthority) }
+            return state.languageControl(operation, actor: actor, reason: request.reason)
         case .storage:
             guard let operation = request.storage else { return .refused(.noAuthority) }
             return state.storageControl(operation, actor: actor, reason: request.reason)
@@ -97,41 +100,41 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return state.workshopControl(action, actor: actor, reason: request.reason)
         case .show:
             overlay.show()
-            return .success("показано")
+            return .success(L10n.text("показано", "shown"))
         case .hide:
             overlay.hide()
-            return .success("скрыто")
+            return .success(L10n.text("скрыто", "hidden"))
         case .toggle:
-            return .success(overlay.toggle() ? "показано" : "скрыто")
+            return .success(overlay.toggle() ? L10n.text("показано", "shown") : L10n.text("скрыто", "hidden"))
         case .rescan:
             if let refusal = state.rescan(actor: actor, reason: request.reason) {
                 return .refused(refusal)
             }
-            return .success("пересканирование запущено")
+            return .success(L10n.text("пересканирование запущено", "rescan started"))
         case .reloadSettings:
             if let refusal = state.reloadSettingsFromDisk(actor: actor,
                                                           reason: request.reason) {
                 return .refused(refusal)
             }
-            return .success("перечтение настроек запущено")
+            return .success(L10n.text("перечтение настроек запущено", "settings reload started"))
         case .reloadLayout:
             if let refusal = state.reloadLayoutFromDisk(actor: actor,
                                                         reason: request.reason) {
                 return .refused(refusal)
             }
-            return .success("перечтение раскладки запущено")
+            return .success(L10n.text("перечтение раскладки запущено", "layout reload started"))
         case .undo:
             if let refusal = state.undo(actor: actor, reason: request.reason,
                                         entryID: request.entry) {
                 return .refused(refusal)
             }
-            return .success("откат выполнен")
+            return .success(L10n.text("откат выполнен", "change undone"))
         case .page:
             guard let page = request.page else { return .refused(.required) }
             guard let index = IPCRequest.pageIndex(for: page) else { return .refused(.limit) }
             overlay.show()
             state.goToPage(index)
-            return .success("страница \(state.currentPage + 1)")
+            return .success(L10n.text("страница \(state.currentPage + 1)", "page \(state.currentPage + 1)"))
         case .status:
             let version = Bundle.main
                 .object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev"

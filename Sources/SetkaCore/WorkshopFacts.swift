@@ -51,26 +51,29 @@ public enum WorkshopFacts {
         let seconds = now.timeIntervalSince(date)
         // Часы на машине переводят, файлы приезжают из бэкапов — «в будущем»
         // это не ошибка, а нормальный случай; говорим «только что».
-        guard seconds >= 60 else { return "только что" }
+        guard seconds >= 60 else { return L10n.text("только что", "just now") }
 
         let minutes = Int(seconds / 60)
-        if minutes < 60 { return ago(minutes, "минуту", "минуты", "минут") }
+        if minutes < 60 { return ago(minutes, "минуту", "минуты", "минут", english: "minute") }
 
         let hours = minutes / 60
-        if hours < 24 { return ago(hours, "час", "часа", "часов") }
+        if hours < 24 { return ago(hours, "час", "часа", "часов", english: "hour") }
 
         let days = hours / 24
-        if days < 30 { return ago(days, "день", "дня", "дней") }
+        if days < 30 { return ago(days, "день", "дня", "дней", english: "day") }
 
         // Порог года считаем в днях, а не в «12 месяцах по 30»: иначе 360 дней
         // дали бы «0 лет назад».
-        if days < 365 { return ago(max(days / 30, 1), "месяц", "месяца", "месяцев") }
+        if days < 365 { return ago(max(days / 30, 1), "месяц", "месяца", "месяцев", english: "month") }
 
-        return ago(days / 365, "год", "года", "лет")
+        return ago(days / 365, "год", "года", "лет", english: "year")
     }
 
     /// «час назад» / «3 дня назад» — единственное число без цифры.
-    private static func ago(_ count: Int, _ one: String, _ few: String, _ many: String) -> String {
+    private static func ago(_ count: Int, _ one: String, _ few: String, _ many: String, english: String) -> String {
+        if L10n.isEnglish {
+            return count == 1 ? "1 \(english) ago" : "\(count) \(english)s ago"
+        }
         let word = plural(count, one, few, many)
         return count == 1 ? "\(word) назад" : "\(count) \(word) назад"
     }

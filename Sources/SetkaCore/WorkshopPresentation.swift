@@ -13,10 +13,10 @@ public enum WorkshopStage: String, CaseIterable, Codable, Sendable {
     }
     public var title: String {
         switch self {
-        case .dev, .alpha: "Альфа"
-        case .beta: "Бета"
+        case .dev, .alpha: L10n.text("Альфа", "Alpha")
+        case .beta: L10n.text("Бета", "Beta")
         case .rc: "RC"
-        case .release: "Релиз"
+        case .release: L10n.text("Релиз", "Release")
         }
     }
 

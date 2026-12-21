@@ -17,14 +17,28 @@ enum TransferError: LocalizedError {
 
     var errorDescription: String? {
         switch self {
-        case .unavailable: "Не удалось проверить профиль. Проверь папку и права записи."
-        case .pending: "Сначала заверши изменение настроек или дождись окончания операции."
-        case .changed: "Данные изменились. Открой предварительный просмотр ещё раз."
-        case .overlap: "Папка профиля должна быть отдельно от проектов и служебных данных."
-        case .access: "Доступ к переносу профиля закрыт."
-        case .invalid: "Выбери обычный файл профиля JSON размером до 1 МБ без ссылок."
-        case .exists: "Выбери другое имя или папку. Сетка сохраняет только новый файл JSON."
-        case .noScan: "Дождись появления приложений в Сетке."
+        case .unavailable:
+            L10n.text("Не удалось проверить профиль. Проверь папку и права записи.",
+                      "Couldn’t verify your profile. Check the folder and your write permissions.")
+        case .pending:
+            L10n.text("Сначала заверши изменение настроек или дождись окончания операции.",
+                      "Finish editing your settings or wait for the current operation to complete.")
+        case .changed:
+            L10n.text("Данные изменились. Открой предварительный просмотр ещё раз.",
+                      "The data has changed. Open the preview again.")
+        case .overlap:
+            L10n.text("Папка профиля должна быть отдельно от проектов и служебных данных.",
+                      "Keep your profile folder separate from your projects and Setka’s local data.")
+        case .access:
+            L10n.text("Доступ к переносу профиля закрыт.", "Profile transfer is disabled.")
+        case .invalid:
+            L10n.text("Выбери обычный файл профиля JSON размером до 1 МБ без ссылок.",
+                      "Choose a JSON profile up to 1 MB. Links aren’t supported.")
+        case .exists:
+            L10n.text("Выбери другое имя или папку. Сетка сохраняет только новый файл JSON.",
+                      "Choose a different name or folder. Setka only saves to new JSON files.")
+        case .noScan:
+            L10n.text("Дождись появления приложений в Сетке.", "Wait for your apps to appear in Setka.")
         }
     }
 }

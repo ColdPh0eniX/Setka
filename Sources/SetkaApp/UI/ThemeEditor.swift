@@ -21,8 +21,17 @@ struct ThemeEditor: View {
         _tone = State(initialValue: Tone(initial.accent))
     }
 
-    private enum Role: String, CaseIterable {
-        case accent = "Акцент", background = "Фон", panel = "Панели", text = "Текст"
+    private enum Role: CaseIterable {
+        case accent, background, panel, text
+
+        var title: String {
+            switch self {
+            case .accent: L10n.text("Акцент", "Accent")
+            case .background: L10n.text("Фон", "Background")
+            case .panel: L10n.text("Панели", "Panels")
+            case .text: L10n.text("Текст", "Text")
+            }
+        }
 
         var key: WritableKeyPath<ThemeStyle, String> {
             switch self {
@@ -36,16 +45,18 @@ struct ThemeEditor: View {
 
     private var preset: ThemeStyle { .preset(state.settings.appearance) }
     private var error: String? {
-        draft.validationError ?? (saveFailed ? state.persistenceError ?? "Не удалось сохранить тему." : nil)
+        if let message = draft.validationError { return message }
+        guard saveFailed else { return nil }
+        return state.persistenceError ?? L10n.text("Не удалось сохранить тему.", "Couldn’t save the theme.")
     }
 
     var body: some View {
         VStack(spacing: 0) {
             HStack {
-                Text("Цвета и тени").font(.ui(17, .semibold)).accessibilityAddTraits(.isHeader)
+                Text(L10n.text("Цвета и тени", "Colors and shadows")).font(.ui(17, .semibold)).accessibilityAddTraits(.isHeader)
                 Spacer()
-                Button("Отменить", action: close)
-                    .help("Вернуться к настройкам без сохранения темы")
+                Button(L10n.text("Отменить", "Cancel"), action: close)
+                    .help(L10n.text("Вернуться к настройкам без сохранения темы", "Return to Settings without saving the theme"))
             }
             .padding(18)
             Divider()
@@ -57,14 +68,17 @@ struct ThemeEditor: View {
                         }
                         hexField
                         if case .image = state.settings.background, role == .background {
-                            Text("На сетке выбрано изображение. Цвет фона будет виден в градиенте.")
+                            Text(L10n.text(
+                                "На сетке выбрано изображение. Цвет фона будет виден в градиенте.",
+                                "You’re using a background image. Switch to Gradient to see the background color."
+                            ))
                                 .foregroundStyle(theme.textDim).font(.ui(12))
                         }
-                        slider("Оттенок", value: component(\.hue), maximum: 360, unit: "°", spectrum: true)
-                        slider("Насыщенность", value: component(\.saturation))
-                        slider("Яркость", value: component(\.brightness))
+                        slider(L10n.text("Оттенок", "Hue"), value: component(\.hue), maximum: 360, unit: "°", spectrum: true)
+                        slider(L10n.text("Насыщенность", "Saturation"), value: component(\.saturation))
+                        slider(L10n.text("Яркость", "Brightness"), value: component(\.brightness))
                         Divider()
-                        slider("Тени панелей", value: Binding(
+                        slider(L10n.text("Тени панелей", "Panel shadows"), value: Binding(
                             get: { Double(draft.shadow) },
                             set: { draft.shadow = Int($0.rounded()) }
                         ))
@@ -90,7 +104,7 @@ struct ThemeEditor: View {
                                      startPoint: .topLeading, endPoint: .bottomTrailing))
             HStack(spacing: 10) {
                 Image(systemName: "square.grid.3x3.fill").foregroundStyle(theme.accent)
-                Text("Предпросмотр").font(.ui(13, .semibold)).foregroundStyle(theme.text)
+                Text(L10n.text("Предпросмотр", "Preview")).font(.ui(13, .semibold)).foregroundStyle(theme.text)
             }
             .padding(.horizontal, 18)
             .frame(height: 40)
@@ -121,23 +135,25 @@ struct ThemeEditor: View {
                     }
                     .padding(3)
                     .overlay(Circle().strokeBorder(selected ? theme.accent : .clear, lineWidth: 2))
-                Text(item.rawValue)
+                Text(item.title)
                     .font(.ui(12, selected ? .semibold : .regular))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
                     .foregroundStyle(selected ? theme.text : theme.textDim)
             }
             .frame(maxWidth: .infinity)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(item.rawValue)
-        .accessibilityValue(color == nil ? "Проверь код цвета" : hex)
+        .accessibilityLabel(item.title)
+        .accessibilityValue(color == nil ? L10n.text("Проверь код цвета", "Check the color code") : hex)
         .accessibilityAddTraits(selected ? .isSelected : [])
-        .help("\(item.rawValue)  \(hex)")
+        .help("\(item.title)  \(hex)")
     }
 
     private var hexField: some View {
         HStack {
-            Text(role.rawValue).font(.ui(14, .semibold))
+            Text(role.title).font(.ui(14, .semibold))
             Spacer()
             Text("HEX").font(.ui(11, .medium)).foregroundStyle(theme.textDim)
             TextField("#RRGGBB", text: Binding(
@@ -154,7 +170,7 @@ struct ThemeEditor: View {
             .frame(width: 98)
             .focused($editingHex)
             .onSubmit { editingHex = false }
-            .accessibilityLabel("Цвет «\(role.rawValue)» в формате HEX")
+            .accessibilityLabel(L10n.text("Цвет «\(role.title)» в формате HEX", "\(role.title) color in HEX"))
         }
     }
 
@@ -201,12 +217,12 @@ struct ThemeEditor: View {
                     .font(.ui(12))
             }
             HStack {
-                Button("Сбросить") {
+                Button(L10n.text("Сбросить", "Reset")) {
                     editingHex = false
                     draft = preset
                     tone = Tone(preset[keyPath: role.key])
                 }
-                .help("Показать исходные цвета и тени выбранной темы")
+                .help(L10n.text("Показать исходные цвета и тени выбранной темы", "Preview the default colors and shadows for this theme"))
                 Spacer()
                 Button {
                     if state.saveTheme(draft.normalized == preset ? nil : draft) {
@@ -215,7 +231,7 @@ struct ThemeEditor: View {
                         saveFailed = true
                     }
                 } label: {
-                    Text("Сохранить").font(.ui(13, .semibold))
+                    Text(L10n.text("Сохранить", "Save")).font(.ui(13, .semibold))
                         .padding(.horizontal, 16).frame(height: 32)
                         .foregroundStyle(theme.onAccent)
                         .background(theme.accent, in: Capsule())

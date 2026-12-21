@@ -58,11 +58,11 @@ public struct BetaRelease: Equatable, Sendable {
 
         public var errorDescription: String? {
             switch self {
-            case .noClient: "Для закрытого канала нужен GitHub CLI."
-            case .unavailable: "Не удалось проверить выпуски на GitHub. Повтори попытку позже."
-            case .notPublic: "Публичный канал обновлений пока недоступен."
-            case .privateUnavailable: "Не удалось проверить закрытые выпуски. Проверь интернет и доступ GitHub CLI к репозиторию."
-            case .invalid: "GitHub вернул неожиданные сведения о выпусках."
+            case .noClient: L10n.text("Для закрытого канала нужен GitHub CLI.", "GitHub CLI is required for the private channel.")
+            case .unavailable: L10n.text("Не удалось проверить выпуски на GitHub. Повтори попытку позже.", "Could not check for updates on GitHub. Try again later.")
+            case .notPublic: L10n.text("Публичный канал обновлений пока недоступен.", "The public update channel is not available yet.")
+            case .privateUnavailable: L10n.text("Не удалось проверить закрытые выпуски. Проверь интернет и доступ GitHub CLI к репозиторию.", "Could not check private releases. Check your connection and GitHub CLI access.")
+            case .invalid: L10n.text("GitHub вернул неожиданные сведения о выпусках.", "GitHub returned unexpected release information.")
             }
         }
     }

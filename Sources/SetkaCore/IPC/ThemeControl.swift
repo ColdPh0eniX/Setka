@@ -81,25 +81,46 @@ public struct IPCThemeRequest: Codable, Equatable, Sendable {
 }
 
 public enum ThemeArguments {
-    public static let usage = """
-    setka theme status
-    setka theme preview [параметры]
-    setka theme apply [параметры] --reason "зачем"
-    setka theme reset [--base graphite|orchestra] --reason "зачем"
+    public static var usage: String {
+        L10n.text("""
+        setka theme status
+        setka theme preview [параметры]
+        setka theme apply [параметры] --reason "зачем"
+        setka theme reset [--base graphite|orchestra] --reason "зачем"
 
-    Для preview и apply нужен хотя бы один параметр
-      --base graphite|orchestra   начать с заводской темы
-      --background '#RRGGBB'      тёмный фон
-      --surface '#RRGGBB'         тёмная панель
-      --text '#RRGGBB'            светлый текст
-      --accent '#RRGGBB'          светлый акцент
-      --shadow 0..100             интенсивность теней
+        Для preview и apply нужен хотя бы один параметр
+          --base graphite|orchestra   начать с заводской темы
+          --background '#RRGGBB'      тёмный фон
+          --surface '#RRGGBB'         тёмная панель
+          --text '#RRGGBB'            светлый текст
+          --accent '#RRGGBB'          светлый акцент
+          --shadow 0..100             интенсивность теней
 
-    Без --base остальные цвета и тени сохраняются. reset возвращает заводские
-    значения. preview рассчитывает результат от сохранённой темы, без записи
-    и показа окна. Для apply и reset включи «Лана за пультом» в настройках,
-    закрой панель и укажи причину до 200 знаков. После сбоя проверь theme status.
-    """
+        Без --base остальные цвета и тени сохраняются. reset возвращает заводские
+        значения. preview рассчитывает результат от сохранённой темы, без записи
+        и показа окна. Для apply и reset включи «Лана за пультом» в настройках,
+        закрой панель и укажи причину до 200 знаков. После сбоя проверь theme status.
+        """, """
+        setka theme status
+        setka theme preview [options]
+        setka theme apply [options] --reason "why"
+        setka theme reset [--base graphite|orchestra] --reason "why"
+
+        For preview and apply, specify at least one option
+          --base graphite|orchestra   start from a built-in theme
+          --background '#RRGGBB'      dark background
+          --surface '#RRGGBB'         dark panel
+          --text '#RRGGBB'            light text
+          --accent '#RRGGBB'          light accent
+          --shadow 0..100             shadow intensity
+
+        Without --base, unspecified colors and shadows stay the same. Use reset
+        to restore the built-in palette. Preview uses the saved theme without
+        writing changes or opening a window. To apply or reset, turn on
+        “Lana in Control” in Settings, close the panel and give a reason of up to
+        200 characters. If the connection drops, check theme status before retrying.
+        """)
+    }
 
     public static func request(_ arguments: [String]) throws -> IPCRequest {
         guard let verb = arguments.first, let action = IPCThemeAction(rawValue: verb),

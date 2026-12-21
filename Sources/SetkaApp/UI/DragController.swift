@@ -296,7 +296,8 @@ final class DragController: ObservableObject {
             case .app(let draggedPath):
                 state.updateLayout { layout in
                     LayoutOps.combine(draggedPath: draggedPath, targetNodeID: candidateID,
-                                      in: &layout, fallbackPage: page, newGroupName: "Группа")
+                                      in: &layout, fallbackPage: page,
+                                      newGroupName: L10n.text("Группа", "Folder"))
                 }
             case .group(let draggedGroup):
                 // Папка на папку: спрашиваем пользователя — объединить или вложить.

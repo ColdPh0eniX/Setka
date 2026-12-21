@@ -82,10 +82,11 @@ struct EmptyWorkshopShelf: View {
 
     private func instructions(alignment: HorizontalAlignment) -> some View {
         VStack(alignment: alignment, spacing: 4) {
-            Text("На полке пока нет приложений")
+            Text(L10n.text("На полке пока нет приложений", "Your shelf is empty"))
                 .font(.ui(14, .semibold))
                 .foregroundStyle(theme.text)
-            Text("Скопируй текст, вставь в чат с агентом и назови приложение.")
+            Text(L10n.text("Скопируй текст, вставь в чат с агентом и назови приложение.",
+                           "Paste the prompt into a chat with your agent and name the app."))
                 .font(.ui(12.5))
                 .foregroundStyle(theme.textDim)
         }
@@ -136,7 +137,7 @@ struct WorkshopShelfContent: View {
                 .allowsHitTesting(false)
         }
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("Полка приложений")
+        .accessibilityLabel(L10n.text("Полка приложений", "App shelf"))
         // Only the visible strip consumes wheel events. The margins still turn pages.
         .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .named("root")) }) {
             frameChanged($0)
@@ -232,7 +233,7 @@ private struct WorkshopItemView: View {
     let launch: () -> Void
     @State private var icon: NSImage?
     @State private var loadedBucket: CGFloat?
-    @State private var age: String?
+    @State private var buildDate: Date?
     @State private var resolvedPath: String?
     @State private var project: URL?
     @State private var hovering = false
@@ -242,8 +243,8 @@ private struct WorkshopItemView: View {
     private var side: CGFloat { metrics.side }
     private var stage: WorkshopStage? { item.stage.flatMap(WorkshopStage.init(manifestValue:)) }
     private var details: [String] {
-        [item.name, item.url.pathExtension == "html" ? "Открыть в браузере" : nil,
-         stage?.title, item.version, age].compactMap { $0 }
+        [item.name, item.url.pathExtension == "html" ? L10n.text("Открыть в браузере", "Open in browser") : nil,
+         stage?.title, item.version, buildDate.map { WorkshopFacts.humanAge(from: $0) }].compactMap { $0 }
     }
     private var iconBucket: CGFloat {
         if previewingGridSettings { return loadedBucket ?? 128 }
@@ -253,6 +254,7 @@ private struct WorkshopItemView: View {
     }
 
     var body: some View {
+        let labels = details
         Button(action: launch) {
             VStack(spacing: metrics.nameSpacing) {
                 artwork
@@ -267,12 +269,12 @@ private struct WorkshopItemView: View {
         }
         .buttonStyle(.plain)
         .onHover { hovering = focus == nil && $0 }
-        .help(details.joined(separator: " · "))
-        .accessibilityLabel(details.joined(separator: ", "))
+        .help(labels.joined(separator: " · "))
+        .accessibilityLabel(labels.joined(separator: ", "))
         .contextMenu {
-            Button("Показать в Finder") { NSWorkspace.shared.activateFileViewerSelecting([item.url]) }
+            Button(L10n.text("Показать в Finder", "Show in Finder")) { NSWorkspace.shared.activateFileViewerSelecting([item.url]) }
             if let project {
-                Button("Открыть папку проекта") { NSWorkspace.shared.activateFileViewerSelecting([project]) }
+                Button(L10n.text("Открыть папку проекта", "Open Project Folder")) { NSWorkspace.shared.activateFileViewerSelecting([project]) }
             }
         }
         .task(id: "\(loadsRuntimeFacts)|\(item.path)|\(item.customIconPath ?? "")|\(Int(iconBucket))|\(refreshKey)") {
@@ -286,7 +288,7 @@ private struct WorkshopItemView: View {
                  project: DevApps.workshopProjectDirectory(for: url))
             }.value
             guard !Task.isCancelled else { return }
-            age = facts.date.map { WorkshopFacts.humanAge(from: $0) }
+            buildDate = facts.date
             resolvedPath = facts.resolved
             project = facts.project
             if item.customIconPath != nil || facts.own {
@@ -379,7 +381,7 @@ private struct WorkshopRunningIndicator: View {
         if running.runningPaths.contains(resolvedPath) {
             Circle().fill(theme.champagne).frame(width: 7, height: 7)
                 .overlay(Circle().strokeBorder(theme.background, lineWidth: 1.5))
-                .offset(x: 3, y: -3).accessibilityLabel("Приложение запущено")
+                .offset(x: 3, y: -3).accessibilityLabel(L10n.text("Приложение запущено", "App is running"))
         }
     }
 }

@@ -89,8 +89,9 @@ func render(scale: Int, preview: Bool = false) throws {
                       toCenter: point(x, iconY), radius: 234, options: [.drawsBeforeStartingLocation])
     }
 
-    text("Сетка", 40, 740, ink, x: middle, y: 51)
-    text("Перетащи Сетку в «Программы»", 19, 560, soft, x: middle, y: 102)
+    text("Сетка / Setka", 34, 740, ink, x: middle, y: 36)
+    text("Перетащи Сетку в «Программы»", 17, 560, soft, x: middle, y: 82)
+    text("Drag Setka to Applications", 17, 560, soft, x: middle, y: 108)
     for (x, tint) in [(left, lilac), (right, blue)] {
         let rim = NSBezierPath(roundedRect: box(x, iconY + 15, 152, 172), xRadius: 35, yRadius: 35)
         tint.withAlphaComponent(0.055).setFill()
@@ -112,10 +113,10 @@ func render(scale: Int, preview: Bool = false) throws {
 
     thread(gold, -1)
     thread(lilac, 1)
-    text("Лана", 16, 720, gold, x: 32, y: 391, anchor: 0)
-    text("Оркестра", 16, 720, lilac, x: 79, y: 391, anchor: 0)
+    text("Lana", 16, 720, gold, x: 32, y: 391, anchor: 0)
+    text("Orchestra", 16, 720, lilac, x: 74, y: 391, anchor: 0)
     text("lanaorchestra.com", 13, 520, soft, x: 32, y: 414, anchor: 0)
-    text("\(args[2])   ·   Бета \(args[3])", 15, 660, ink, x: width - 32, y: 391, anchor: 1)
+    text("\(args[2])   ·   Beta \(args[3])", 15, 660, ink, x: width - 32, y: 391, anchor: 1)
     text("Apple Silicon   ·   macOS 26+", 13, 520, soft, x: width - 32, y: 414, anchor: 1)
 
     if preview {

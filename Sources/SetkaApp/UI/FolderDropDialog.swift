@@ -10,7 +10,7 @@ struct FolderDropDialog: View {
 
     var body: some View {
         VStack(spacing: 18) {
-            Text("Что сделать с папками?")
+            Text(L10n.text("Что сделать с папками?", "Merge or nest folders?"))
                 .font(.display(20, .semibold))
                 .foregroundStyle(theme.text)
 
@@ -29,25 +29,30 @@ struct FolderDropDialog: View {
 
             VStack(spacing: 10) {
                 choiceButton(
-                    title: "Объединить",
-                    subtitle: "Содержимое «\(prompt.draggedName)» переедет в «\(prompt.targetName)»",
+                    title: L10n.text("Объединить", "Merge"),
+                    subtitle: L10n.text(
+                        "Содержимое «\(prompt.draggedName)» переедет в «\(prompt.targetName)»",
+                        "Move the contents of “\(prompt.draggedName)” into “\(prompt.targetName)”."
+                    ),
                     prominent: true
                 ) {
                     state.resolveFolderDrop(merge: true)
                 }
 
                 choiceButton(
-                    title: "Вложить",
+                    title: L10n.text("Вложить", "Nest"),
                     subtitle: prompt.canNest
-                        ? "«\(prompt.draggedName)» станет папкой внутри «\(prompt.targetName)»"
-                        : "Нельзя: глубже одного уровня папки не вкладываются",
+                        ? L10n.text("«\(prompt.draggedName)» станет папкой внутри «\(prompt.targetName)»",
+                                    "Move “\(prompt.draggedName)” inside “\(prompt.targetName)” as a subfolder.")
+                        : L10n.text("Нельзя: глубже одного уровня папки не вкладываются",
+                                    "Folders can only be nested one level deep."),
                     prominent: false,
                     disabled: !prompt.canNest
                 ) {
                     state.resolveFolderDrop(merge: false)
                 }
 
-                Button("Отмена") { state.cancelFolderDrop() }
+                Button(L10n.text("Отмена", "Cancel")) { state.cancelFolderDrop() }
                     .buttonStyle(.plain)
                     .font(.ui(12.5))
                     .foregroundStyle(theme.textDim)

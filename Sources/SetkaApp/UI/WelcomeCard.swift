@@ -18,19 +18,20 @@ struct AgentPromptButton: View {
             attempt &+= 1
         } label: {
             ZStack {
-                Label("Скопировать текст для агента", systemImage: "doc.on.doc").hidden()
+                Label(copyLabel, systemImage: "doc.on.doc").hidden()
                 Label(caption, systemImage: copied == true ? "checkmark" : "doc.on.doc")
             }
                 .font(.ui(12, .semibold))
                 .foregroundStyle(theme.accentLight)
                 .padding(.horizontal, 12)
                 .frame(minHeight: 32)
-                .background(theme.accent.opacity(0.10), in: Capsule())
-                .overlay(Capsule().strokeBorder(theme.accent.opacity(0.3)))
-                .contentShape(Capsule())
+                .background(theme.accent.opacity(0.10), in: Capsule(style: .circular))
+                .overlay(Capsule(style: .circular).strokeBorder(theme.accent.opacity(0.3)))
+                .contentShape(Capsule(style: .circular))
         }
         .buttonStyle(.plain)
-        .help("Копирует текст в буфер обмена. Права агента не меняются.")
+        .help(L10n.text("Копирует текст в буфер обмена. Права агента не меняются.", "Copies the prompt to the clipboard. Your agent’s permissions stay the same."))
+        .onChange(of: L10n.isEnglish) { copied = nil }
         .task(id: attempt) {
             guard copied != nil else { return }
             do { try await Task.sleep(for: .seconds(3)) } catch { return }
@@ -38,11 +39,15 @@ struct AgentPromptButton: View {
         }
     }
 
+    private var copyLabel: String {
+        L10n.text("Скопировать текст для агента", "Copy prompt for your agent")
+    }
+
     private var caption: String {
         switch copied {
-        case true: "Скопировано. Вставь в чат"
-        case false: "Не скопировано. Повторить"
-        case nil: "Скопировать текст для агента"
+        case true: L10n.text("Скопировано. Вставь в чат", "Copied. Paste in chat")
+        case false: L10n.text("Не скопировано. Повторить", "Copy failed. Try again")
+        case nil: copyLabel
         }
     }
 }
@@ -163,7 +168,9 @@ struct WelcomeCard: View {
             }
         }
         .accessibilityElement(children: .contain)
-        .accessibilityLabel(state.welcomeStorage ? "Хранение данных" : "Знакомство с Сеткой")
+        .accessibilityLabel(state.welcomeStorage
+                            ? L10n.text("Хранение данных", "Data Storage")
+                            : L10n.text("Знакомство с Сеткой", "Setka tour"))
         .onChange(of: state.welcomeStep, initial: true) { _, step in focusedStep = step }
         .onChange(of: state.welcomeStorage) { _, open in
             focusedStep = open ? nil : state.welcomeStep
@@ -190,7 +197,7 @@ struct WelcomeCard: View {
     private func content(target: TourTarget?) -> some View {
         let step = state.welcomeStep
         let final = step == .workshop
-        let number = "Шаг \(step.rawValue) из 3"
+        let number = L10n.text("Шаг \(step.rawValue) из 3", "Step \(step.rawValue) of 3")
         return VStack(alignment: .leading, spacing: 16) {
             HStack {
                 if step == .intro {
@@ -198,7 +205,7 @@ struct WelcomeCard: View {
                 } else {
                     HStack(spacing: 5) {
                         ForEach(1...3, id: \.self) { i in
-                            Capsule().fill(theme.accent.opacity(i <= step.rawValue ? 1 : 0.22))
+                            Capsule(style: .circular).fill(theme.accent.opacity(i <= step.rawValue ? 1 : 0.22))
                                 .frame(width: 17, height: 4)
                         }
                         Text(number).font(.ui(12, .medium)).foregroundStyle(theme.textDim).padding(.leading, 6)
@@ -206,10 +213,10 @@ struct WelcomeCard: View {
                 }
                 Spacer()
                 if !final {
-                    Button("Пропустить") { state.closeWelcome() }
+                    Button(L10n.text("Пропустить", "Skip")) { state.closeWelcome() }
                         .font(.ui(13, .medium)).foregroundStyle(theme.textDim)
                         .buttonStyle(.plain)
-                        .help("Закрыть знакомство (Esc)")
+                        .help(L10n.text("Закрыть знакомство (Esc)", "Close the tour (Esc)"))
                 }
             }
             VStack(alignment: .leading, spacing: 8) {
@@ -220,11 +227,15 @@ struct WelcomeCard: View {
                     .accessibilityFocused($focusedStep, equals: step)
                 switch step {
                 case .intro:
-                    paragraph("Открывай Сетку из Dock. " + SetkaIntroduction.add)
-                    paragraph("За три шага покажу поиск, страницы и полку для твоих проектов. Попробовать их можно сразу после показа.")
+                    LanguagePicker(state: state)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.vertical, 4)
+                    paragraph(L10n.text("Открывай Сетку из Dock. ", "Open Setka from the Dock. ") + SetkaIntroduction.add)
+                    paragraph(L10n.text("За три шага покажу поиск, страницы и полку для твоих проектов. Попробовать их можно сразу после показа.",
+                                        "Explore search, pages and the project shelf in three steps. Then try them yourself."))
                 case .search:
                     paragraph(SetkaIntroduction.search)
-                    paragraph("Щёлкать по полю поиска не нужно.")
+                    paragraph(L10n.text("Щёлкать по полю поиска не нужно.", "You don’t need to click the search field first."))
                 case .pages:
                     paragraph(target == .dots ? SetkaIntroduction.pages : SetkaIntroduction.pageManager)
                     paragraph(SetkaIntroduction.folders)
@@ -241,7 +252,7 @@ struct WelcomeCard: View {
             HStack(spacing: 10) {
                 if step == .intro {
                     Button { state.welcomeStorage = true } label: {
-                        Label("Хранение данных", systemImage: "folder")
+                        Label(L10n.text("Хранение данных", "Data Storage"), systemImage: "folder")
                             .font(.ui(13, .medium))
                             .foregroundStyle(theme.accentLight)
                             .fixedSize(horizontal: false, vertical: true)
@@ -249,26 +260,27 @@ struct WelcomeCard: View {
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .help("Выбрать папку или перенести настройки с другого Mac. Можно сделать и позже.")
-                    .accessibilityHint("Можно настроить сейчас или позже в настройках")
+                    .help(L10n.text("Выбрать папку или перенести настройки с другого Mac. Можно сделать и позже.",
+                                    "Choose a folder or import settings from another Mac. You can do this later."))
+                    .accessibilityHint(L10n.text("Можно настроить сейчас или позже в настройках", "You can do this now or later in Settings"))
                 } else {
                     Button { state.previousWelcome() } label: {
-                        Label("Назад", systemImage: "chevron.left").font(.ui(13, .medium))
+                        Label(L10n.text("Назад", "Back"), systemImage: "chevron.left").font(.ui(13, .medium))
                             .foregroundStyle(theme.text)
                     }.buttonStyle(.plain)
                 }
                 Spacer(minLength: 0)
                 Button { state.advanceWelcome() } label: {
                     HStack(spacing: 8) {
-                        Text(step == .intro ? "Показать за 3 шага" : final ? "Готово" : "Далее")
+                        Text(nextButtonTitle)
                         if !final { Image(systemName: "chevron.right").font(.system(size: 11, weight: .bold)) }
                     }
                     .font(.ui(14, .semibold))
                     .padding(.horizontal, 18)
                     .frame(height: 36)
                     .foregroundStyle(theme.onAccent)
-                    .background(theme.accent, in: Capsule())
-                    .contentShape(Capsule())
+                    .background(theme.accent, in: Capsule(style: .circular))
+                    .contentShape(Capsule(style: .circular))
                 }
                 .buttonStyle(.plain)
             }
@@ -276,12 +288,20 @@ struct WelcomeCard: View {
         .padding(step == .intro ? 24 : 20)
     }
 
+    private var nextButtonTitle: String {
+        switch state.welcomeStep {
+        case .intro: L10n.text("Показать за 3 шага", "Take the 3-step tour")
+        case .workshop: L10n.text("Готово", "Done")
+        case .search, .pages: L10n.text("Далее", "Next")
+        }
+    }
+
     private var title: String {
         switch state.welcomeStep {
-        case .intro: "Добро пожаловать в Сетку"
-        case .search: "Поиск приложений"
-        case .pages: "Страницы и папки"
-        case .workshop: "Полка «Мастерская»"
+        case .intro: L10n.text("Добро пожаловать в Сетку", "Welcome to Setka")
+        case .search: L10n.text("Поиск приложений", "Find apps")
+        case .pages: L10n.text("Страницы и папки", "Pages and folders")
+        case .workshop: L10n.text("Полка «Мастерская»", "Workshop shelf")
         }
     }
 
@@ -297,7 +317,7 @@ struct WelcomeCard: View {
                 settings.showWorkshop = enabled
                 state.applySettings(settings, persist: true)
             })) {
-                Text("Показывать полку").font(.ui(14, .semibold))
+                Text(L10n.text("Показывать полку", "Show shelf")).font(.ui(14, .semibold))
                     .foregroundStyle(theme.text).frame(maxWidth: .infinity, alignment: .leading)
             }
             .toggleStyle(.switch)

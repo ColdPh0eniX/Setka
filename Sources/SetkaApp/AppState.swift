@@ -32,7 +32,7 @@ struct GridSettingsDraft: Equatable {
 /// Центральное состояние Сетки: раскладка, поиск, страницы, выбор, клавиатура.
 @MainActor
 final class AppState: ObservableObject {
-    static let shared = AppState(welcomeDefaults: .standard, storageHome: SetkaPaths.supportDirectory)
+    static let shared = AppState(welcomeDefaults: .standard, storageHome: SetkaPaths.supportDirectory, languageUpdater: L10n.activate)
 
     private let welcomeDefaults: UserDefaults?
     private static let welcomeKey = "welcomeCompletedV1"
@@ -97,6 +97,7 @@ final class AppState: ObservableObject {
     private let recordWriter: (JournalEntry) throws -> Void
     private let modeWriter: (Bool) -> Bool
     private let statusUpdater: (Bool) -> Void
+    private let languageUpdater: (InterfaceLanguage) -> Void
     private let scanOverride: (@Sendable () async -> [AppItem])?
     private var layoutReloadInProgress = false
     private var settingsNeedsRecovery = false
@@ -106,10 +107,11 @@ final class AppState: ObservableObject {
     private var scanTask: Task<Void, Never>?
     @Published private(set) var iconRevision = 0
     @Published private(set) var persistenceError: String?
-    @Published private(set) var launchError: String?
+    @Published private var launchFailure: LocalizedNotice?
+    var launchError: String? { launchFailure?.message }
     private var launchRevision: UInt = 0
 
-    func dismissLaunchError() { launchError = nil }
+    func dismissLaunchError() { launchFailure = nil }
     @Published var textEditingIsActive = false
 
     func dismissPersistenceError() { persistenceError = nil }
@@ -154,7 +156,8 @@ final class AppState: ObservableObject {
          scanOverride: (@Sendable () async -> [AppItem])? = nil,
          modeReader: () -> Bool = { ControlModeStore.read() },
          modeWriter: @escaping (Bool) -> Bool = { ControlModeStore.write($0) },
-         statusUpdater: @escaping (Bool) -> Void = { StatusItemController.shared.update(visible: $0) }) {
+         statusUpdater: @escaping (Bool) -> Void = { StatusItemController.shared.update(visible: $0) },
+         languageUpdater: @escaping (InterfaceLanguage) -> Void = { _ in }) {
         let home = storageHome ?? settingsStore.fileURL.deletingLastPathComponent()
         self.storageHome = home
         self.storageDirectory = home
@@ -168,6 +171,7 @@ final class AppState: ObservableObject {
         self.scanOverride = scanOverride
         self.modeWriter = modeWriter
         self.statusUpdater = statusUpdater
+        self.languageUpdater = languageUpdater
         controlMode = modeReader()
         if let profile {
             refreshWorkshopLocation()
@@ -187,12 +191,14 @@ final class AppState: ObservableObject {
 
     private func loadStores() {
         settings = settingsStore.load()
+        languageUpdater(settings.interfaceLanguage)
+        if workshopLocationError != nil { refreshWorkshopLocation() }
         settingsFileMentionsControlMode = settingsStore.sawControlModeKey
         if let saved = layoutStore.load() { layout = saved }
         settingsNeedsRecovery = settingsStore.lastError != nil
         layoutNeedsRecovery = layoutStore.lastError != nil
         if settingsNeedsRecovery || layoutNeedsRecovery {
-            persistenceError = "Не удалось загрузить данные; исходные файлы сохранены"
+            persistenceError = L10n.text("Не удалось загрузить данные; исходные файлы сохранены", "Could not load your data. The original files are intact.")
         }
         watchSettings()
     }
@@ -405,7 +411,7 @@ final class AppState: ObservableObject {
             journalRevision &+= 1
             return true
         } catch {
-            persistenceError = "Не удалось сохранить журнал операции; проверь данные перед повтором"
+            persistenceError = L10n.text("Не удалось сохранить журнал операции; проверь данные перед повтором", "Could not save the activity log. Check your data before trying again.")
             return false
         }
     }
@@ -419,7 +425,7 @@ final class AppState: ObservableObject {
         guard profileAvailable() else { return .corrupted }
         guard (!settingsNeedsRecovery || recoveringSettings),
               (!layoutNeedsRecovery || recoveringLayout) else {
-            persistenceError = "Данные требуют восстановления или перечтения. Проверь файлы и явно перечитай их; автоматическая запись заблокирована"
+            persistenceError = L10n.text("Данные требуют восстановления или перечтения. Проверь файлы и явно перечитай их; автоматическая запись заблокирована", "Your data needs to be restored or reloaded. Check the files and reload them to resume automatic saves.")
             return .corrupted
         }
         let before = auditState
@@ -432,25 +438,30 @@ final class AppState: ObservableObject {
         let snapshot: String
         do { snapshot = try snapshotWriter(before) }
         catch {
-            persistenceError = "Не удалось сохранить снимок; изменение не применено"
+            persistenceError = L10n.text("Не удалось сохранить снимок; изменение не применено", "Could not save a snapshot. No changes were made.")
             return .corrupted
         }
         let settingsAlreadyMatches = recoveringSettings && (try? settingsStore.loadChecked()) == next.settings
         let wroteSettings = persistSettings && next.settings != before.settings && !settingsAlreadyMatches
         if wroteSettings, !settingsStore.save(next.settings) {
-            persistenceError = "Не удалось сохранить настройки; изменение не применено"
+            persistenceError = L10n.text("Не удалось сохранить настройки; изменение не применено", "Could not save settings. No changes were made.")
             return .corrupted
         }
         let layoutAlreadyMatches = recoveringLayout && (try? layoutStore.loadChecked()) == next.layout
         if next.layout != before.layout, !layoutAlreadyMatches, !layoutStore.save(next.layout) {
             let rollbackOK = !wroteSettings || settingsStore.save(before.settings)
             persistenceError = rollbackOK
-                ? "Не удалось сохранить раскладку; изменение не применено"
-                : "Настройки записаны частично: откат тоже не удался. Перечитай данные перед повтором"
+                ? L10n.text("Не удалось сохранить раскладку; изменение не применено", "Could not save the layout. No changes were made.")
+                : L10n.text("Настройки записаны частично: откат тоже не удался. Перечитай данные перед повтором", "Some settings were saved, but Setka could not undo them. Reload your data before trying again.")
             return .corrupted
         }
         layout = next.layout
+        let languageChanged = settings.interfaceLanguage != next.settings.interfaceLanguage
         settings = next.settings
+        if languageChanged {
+            languageUpdater(settings.interfaceLanguage)
+            if workshopLocationError != nil { refreshWorkshopLocation() }
+        }
         if recoveringSettings { settingsNeedsRecovery = false }
         if recoveringLayout { layoutNeedsRecovery = false }
         let pageCount = searchQuery.isEmpty ? layout.pages.count : pages.count
@@ -494,7 +505,7 @@ final class AppState: ObservableObject {
     func setControlMode(_ on: Bool) {
         guard on != controlMode else { return }
         guard modeWriter(on) else {
-            persistenceError = "Не удалось сохранить режим управления; режим не изменён"
+            persistenceError = L10n.text("Не удалось сохранить режим управления; режим не изменён", "Could not save the control mode. The previous mode is still active.")
             return
         }
         controlMode = on
@@ -595,7 +606,7 @@ final class AppState: ObservableObject {
                           actor: actor, reason: reason, persistSettings: false, recoveringSettings: true)
         } catch {
             settingsNeedsRecovery = true
-            persistenceError = "Не удалось перечитать настройки; прежнее состояние сохранено"
+            persistenceError = L10n.text("Не удалось перечитать настройки; прежнее состояние сохранено", "Could not reload settings. The previous settings are still active.")
             return .corrupted
         }
     }
@@ -621,7 +632,7 @@ final class AppState: ObservableObject {
             return nil
         } catch {
             layoutNeedsRecovery = true
-            persistenceError = "Не удалось перечитать раскладку; прежнее состояние сохранено"
+            persistenceError = L10n.text("Не удалось перечитать раскладку; прежнее состояние сохранено", "Could not reload the layout. The previous layout is still active.")
             return .corrupted
         }
     }
@@ -653,8 +664,9 @@ final class AppState: ObservableObject {
         if let refusal = admit(.rebuildByCategories, actor: actor, reason: reason) {
             return refusal
         }
+        let provider = CategoryProvider(localizedTable: Resources.categoriesTable())
         let items = sortedApps.map {
-            (path: $0.path, name: $0.name, category: $0.categoryName ?? "Другое")
+            (path: $0.path, name: $0.name, category: provider.displayName(for: $0))
         }
         let next = CategoryLayoutBuilder.byCategories(items: items, itemsPerPage: itemsPerPage)
         let refusal = commit(SetkaState(layout: next, settings: settings), operation: .rebuildByCategories,
@@ -883,14 +895,14 @@ final class AppState: ObservableObject {
         guard !showingWelcome, !showingInfo else { return }
         launchRevision &+= 1
         let request = launchRevision
-        launchError = nil
+        launchFailure = nil
         if item.url.pathExtension.lowercased() == "html" {
             // Resolve the user's browser, not the file handler or a command from
             // the manifest. No URL from the prototype is passed to the launcher.
             guard item.isDev, let scheme = URL(string: "https://example.invalid/"),
                   let browser = NSWorkspace.shared.urlForApplication(toOpen: scheme),
                   DevApps.permitsHTMLPreview(at: item.url) else {
-                launchError = "Не удалось открыть «\(item.name)». Проверь браузер и путь к index.html."
+                launchFailure = LocalizedNotice("Не удалось открыть «\(item.name)». Проверь браузер и путь к index.html.", "Could not open “\(item.name)”. Check the browser and the path to index.html.")
                 return
             }
             NSWorkspace.shared.open([item.url], withApplicationAt: browser,
@@ -899,16 +911,16 @@ final class AppState: ObservableObject {
                 Task { @MainActor in
                     guard let self, self.launchRevision == request else { return }
                     if opened { OverlayController.shared.hide() }
-                    else { self.launchError = "Не удалось открыть «\(item.name)» в браузере." }
+                    else { self.launchFailure = LocalizedNotice("Не удалось открыть «\(item.name)» в браузере.", "Could not open “\(item.name)” in the browser.") }
                 }
             }
             return
         }
         // Check the approved path again. Never follow a different shortcut as a fallback.
         if item.isDev && !DevApps.permitsWorkshopLaunch(at: item.url, appID: item.appID) {
-            launchError = FileManager.default.fileExists(atPath: item.path)
-                ? "Не удалось подтвердить путь к «\(item.name)». Проверь привязку на полке."
-                : "«\(item.name)» не найдено по пути из карточки. Обнови ярлык на полке."
+            launchFailure = FileManager.default.fileExists(atPath: item.path)
+                ? LocalizedNotice("Не удалось подтвердить путь к «\(item.name)». Проверь привязку на полке.", "Could not verify the path to “\(item.name)”. Check the link on the shelf.")
+                : LocalizedNotice("«\(item.name)» не найдено по пути из карточки. Обнови ярлык на полке.", "“\(item.name)” was not found at the saved path. Update the shortcut on the shelf.")
             return
         }
         let config = NSWorkspace.OpenConfiguration()
@@ -920,7 +932,7 @@ final class AppState: ObservableObject {
                 if opened {
                     OverlayController.shared.hide()
                 } else {
-                    self.launchError = "macOS не удалось открыть «\(item.name)». Проверь приложение."
+                    self.launchFailure = LocalizedNotice("macOS не удалось открыть «\(item.name)». Проверь приложение.", "macOS could not open “\(item.name)”. Check the app.")
                 }
             }
         }
@@ -947,7 +959,7 @@ final class AppState: ObservableObject {
     func willShow() {
         // A late completion must not hide a newly opened grid.
         launchRevision &+= 1
-        launchError = nil
+        launchFailure = nil
         showingInfo = false
         resetScrolling()
         searchQuery = ""
@@ -1192,7 +1204,7 @@ extension AppState {
     private func storageUnavailable(_ error: Error) {
         settingsStore.stopWatching()
         storageError = error.localizedDescription
-        persistenceError = "Профиль недоступен. Проверь «Хранение данных» в настройках."
+        persistenceError = L10n.text("Профиль недоступен. Проверь «Хранение данных» в настройках.", "Profile unavailable. Check Data Storage in Settings.")
     }
 
     private func profileAvailable() -> Bool {

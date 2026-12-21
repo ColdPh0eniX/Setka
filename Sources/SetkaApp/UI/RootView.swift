@@ -82,12 +82,13 @@ private struct GridOverlay: View {
                         Label(error, systemImage: "exclamationmark.triangle")
                             .font(.ui(12)).foregroundStyle(theme.text)
                         Spacer()
-                        Button("Закрыть") { state.dismissPersistenceError() }.buttonStyle(.plain)
+                        Button(L10n.text("Закрыть", "Close")) { state.dismissPersistenceError() }.buttonStyle(.plain)
                     }
                     .padding(12).background(theme.raised)
                     .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(theme.accent, lineWidth: 1))
                     .padding(.horizontal, 36).padding(.top, 12)
-                    .accessibilityLabel("Не удалось сохранить изменение. " + error)
+                    .accessibilityLabel(L10n.text("Не удалось сохранить изменение. ",
+                                                  "Couldn’t save the change. ") + error)
                     .opacity(previewing ? 0 : 1)
                 }
                 SearchBarView()
@@ -108,7 +109,8 @@ private struct GridOverlay: View {
 
                 if pages.isEmpty {
                     Spacer()
-                    Text(isSearching ? "Ничего не найдено" : "Приложения не найдены")
+                    Text(isSearching ? L10n.text("Ничего не найдено", "No results")
+                                     : L10n.text("Приложения не найдены", "No apps found"))
                         .font(.ui(16))
                         .foregroundStyle(theme.textDim)
                         .allowsHitTesting(false)
@@ -174,7 +176,7 @@ private struct GridOverlay: View {
                                 .padding(.leading, 28)
                         }
                         Spacer()
-                        CornerButton(symbol: "gearshape", label: "Настройки") {
+                        CornerButton(symbol: "gearshape", label: L10n.text("Настройки", "Settings")) {
                             OverlayController.shared.openSettings()
                         }
                         .overlay(alignment: .topTrailing) {
@@ -184,7 +186,7 @@ private struct GridOverlay: View {
                             }
                         }
                         .tourTarget(.settings)
-                        .accessibilityValue(updates.offer == nil ? "" : "Доступно обновление")
+                        .accessibilityValue(updates.offer == nil ? "" : L10n.text("Доступно обновление", "Update available"))
                         .padding(.top, 44)
                         .padding(.trailing, 28)
                     }
@@ -195,13 +197,13 @@ private struct GridOverlay: View {
                 VStack {
                     Spacer()
                     HStack {
-                        CornerButton(symbol: "info", label: "О Сетке") {
+                        CornerButton(symbol: "info", label: L10n.text("О Сетке", "About Setka")) {
                             state.resetScrolling()
                             state.showingInfo = true
                         }
                         .padding(.leading, 28)
                         Spacer()
-                        CornerButton(symbol: "rectangle.stack", label: "Страницы") {
+                        CornerButton(symbol: "rectangle.stack", label: L10n.text("Страницы", "Pages")) {
                             state.showPageManager.toggle()
                         }
                         .tourTarget(.pages)
@@ -230,7 +232,7 @@ private struct GridOverlay: View {
                         Image(systemName: "xmark").frame(width: 24, height: 24)
                     }
                     .buttonStyle(.plain)
-                    .accessibilityLabel("Закрыть сообщение")
+                    .accessibilityLabel(L10n.text("Закрыть сообщение", "Dismiss message"))
                 }
                 .foregroundStyle(theme.text)
                 .padding(.horizontal, 12).padding(.vertical, 8)
@@ -439,7 +441,7 @@ private struct ControlModeMark: View {
             Circle()
                 .fill(theme.accent)
                 .frame(width: 5, height: 5)
-            Text("Лана за пультом")
+            Text(L10n.text("Лана за пультом", "Lana in Control"))
                 .font(.ui(11.5))
                 .foregroundStyle(theme.textDim)
         }

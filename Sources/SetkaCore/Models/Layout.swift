@@ -125,8 +125,10 @@ extension GridNode: Codable {
         case "group":
             self = .group(try GroupNode(from: decoder))
         default:
-            throw DecodingError.dataCorruptedError(forKey: .type, in: container,
-                                                   debugDescription: "Неизвестный тип узла: \(type)")
+            throw DecodingError.dataCorruptedError(
+                forKey: .type, in: container,
+                debugDescription: L10n.text("Неизвестный тип узла: \(type)", "Unknown node type: \(type)")
+            )
         }
     }
 

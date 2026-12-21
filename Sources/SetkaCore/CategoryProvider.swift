@@ -6,12 +6,36 @@ public struct CategoryProvider: Sendable {
     /// UTI (public.app-category.*) → русское название.
     private let table: [String: String]
 
+    private static let englishTable: [String: String] = [
+        "public.app-category.business": "Business",
+        "public.app-category.developer-tools": "Developer Tools",
+        "public.app-category.education": "Education",
+        "public.app-category.entertainment": "Entertainment",
+        "public.app-category.finance": "Finance",
+        "public.app-category.games": "Games",
+        "public.app-category.graphics-design": "Graphics & Design",
+        "public.app-category.healthcare-fitness": "Health & Fitness",
+        "public.app-category.lifestyle": "Lifestyle",
+        "public.app-category.medical": "Medical",
+        "public.app-category.music": "Music",
+        "public.app-category.news": "News",
+        "public.app-category.photography": "Photography",
+        "public.app-category.productivity": "Productivity",
+        "public.app-category.reference": "Reference",
+        "public.app-category.social-networking": "Social Networking",
+        "public.app-category.sports": "Sports",
+        "public.app-category.travel": "Travel",
+        "public.app-category.utilities": "Utilities",
+        "public.app-category.video": "Video",
+        "public.app-category.weather": "Weather"
+    ]
+
     public init(localizedTable: [String: String]) {
         self.table = localizedTable
     }
 
-    /// Категория приложения. Spotlight у локализованной системы отдаёт
-    /// kMDItemAppStoreCategory уже по-русски — используем как основной источник имени.
+    /// Spotlight возвращает имя категории на языке системы, который может отличаться
+    /// от языка Сетки. Сохраняем его для категорий, отсутствующих в таблице.
     public func category(for url: URL) -> (uti: String?, name: String?) {
         var uti: String?
         var name: String?
@@ -31,14 +55,21 @@ public struct CategoryProvider: Sendable {
             name = MDItemCopyAttribute(item, "kMDItemAppStoreCategory" as CFString) as? String
         }
 
-        // 3. Своя таблица (и на случай выключенного Spotlight).
-        if name == nil, let uti { name = table[uti] }
-        return (uti, name)
+        return (uti, localizedName(uti: uti, fallback: name))
     }
 
-    /// Название категории для группировки; без категории — «Другое».
+    private func localizedName(uti: String?, fallback: String?) -> String? {
+        guard let uti else { return fallback }
+        return (L10n.isEnglish ? Self.englishTable[uti] : table[uti]) ?? fallback
+    }
+
     public func displayName(for url: URL) -> String {
-        category(for: url).name ?? "Другое"
+        category(for: url).name ?? L10n.text("Другое", "Other")
+    }
+
+    /// Resolve again at rebuild time. Changing the language alone never renames saved pages.
+    public func displayName(for item: AppItem) -> String {
+        localizedName(uti: item.categoryUTI, fallback: item.categoryName) ?? L10n.text("Другое", "Other")
     }
 }
 

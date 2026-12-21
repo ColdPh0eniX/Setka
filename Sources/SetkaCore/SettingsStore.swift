@@ -140,14 +140,16 @@ public final class SettingsStore {
             MainActor.assumeIsolated {
                 guard let self, let onChange = self.onChange else { return }
                 guard let data = try? self.readData() else {
-                    self.onError?("Не удалось прочитать изменённые настройки")
+                    self.onError?(L10n.text("Не удалось прочитать изменённые настройки",
+                                            "Couldn’t read the updated settings"))
                     return
                 }
                 // Наши собственные записи не считаются внешней правкой.
                 guard data != self.lastWrittenData else { return }
                 self.noteControlModeKey(in: data)
                 guard let parsed = try? JSONDecoder().decode(Settings.self, from: data) else {
-                    self.onError?("Файл настроек повреждён; прежние настройки сохранены")
+                    self.onError?(L10n.text("Файл настроек повреждён; прежние настройки сохранены",
+                                            "The settings file is damaged. Setka kept your previous settings"))
                     return
                 }
                 self.lastWrittenData = data
@@ -162,7 +164,8 @@ public final class SettingsStore {
     private func noteControlModeKey(in data: Data) {
         sawControlModeKey = Settings.mentionsControlMode(in: data)
         if sawControlModeKey {
-            NSLog("Сетка: в settings.json встретился controlMode — значение проигнорировано")
+            NSLog("%@", L10n.text("Сетка: в settings.json встретился controlMode — значение проигнорировано",
+                                  "Setka ignored the controlMode key in settings.json"))
         }
     }
 }

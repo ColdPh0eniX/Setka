@@ -440,6 +440,10 @@ public enum DevApps {
 
         \(guideLocation)
 
+        **English** · Read Contents/Resources/AGENTS.en.md and GUIDE.en.md in Setka.app.
+        Start with workshop status. Validate the card outside DevApps before any authorized
+        change and verify the result with status --path. Writing here triggers a rescan.
+
         Для уже установленной программы начни с раздела «Привязка установленной сборки».
         Для сборки в проекте перейди к разделу «Подготовь одну карточку».
         Для проекта без .app открой «Веб-прототип без приложения».

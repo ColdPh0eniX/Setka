@@ -20,8 +20,8 @@ struct SettingsView: View {
 
         var title: String {
             switch self {
-            case .alphabetical: "Перестроить по алфавиту?"
-            case .categories: "Перестроить по категориям?"
+            case .alphabetical: L10n.text("Перестроить по алфавиту?", "Rebuild in alphabetical order?")
+            case .categories: L10n.text("Перестроить по категориям?", "Rebuild by category?")
             }
         }
     }
@@ -74,19 +74,20 @@ struct SettingsView: View {
 
     private var header: some View {
         HStack(spacing: 10) {
-            Picker("Настройки", selection: $detailed) {
-                Text("Основные").tag(false)
-                Text("Подробнее").tag(true)
+            Picker(L10n.text("Настройки", "Settings"), selection: $detailed) {
+                Text(L10n.text("Основные", "General")).tag(false)
+                Text(L10n.text("Подробнее", "More")).tag(true)
             }
             .labelsHidden()
             .pickerStyle(.segmented)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .id(L10n.isEnglish)
+            .frame(minWidth: 190, maxWidth: .infinity, alignment: .leading)
             .onChange(of: detailed) { confirmRebuild = nil }
             Spacer(minLength: 0)
             if state.settingsFileMentionsControlMode {
                 Image(systemName: "exclamationmark.triangle.fill")
                     .foregroundStyle(.orange)
-                    .help("В разделе «Подробнее» есть предупреждение о правах управления")
+                    .help(L10n.text("В разделе «Подробнее» есть предупреждение о правах управления", "See More for a warning about agent permissions"))
             }
             Button { state.showWelcome() } label: {
                 Image(systemName: "questionmark.circle")
@@ -95,8 +96,8 @@ struct SettingsView: View {
                     .contentShape(Rectangle())
             }
             .buttonStyle(.borderless)
-            .accessibilityLabel("Знакомство с Сеткой")
-            .help("Как пользоваться Сеткой")
+            .accessibilityLabel(L10n.text("Знакомство с Сеткой", "Setka tour"))
+            .help(L10n.text("Как пользоваться Сеткой", "How to use Setka"))
             Button(action: close) {
                 Image(systemName: "xmark")
                     .font(.system(size: 12, weight: .semibold))
@@ -104,8 +105,8 @@ struct SettingsView: View {
                     .contentShape(Rectangle())
             }
             .buttonStyle(.borderless)
-            .accessibilityLabel("Закрыть настройки")
-            .help("Закрыть настройки")
+            .accessibilityLabel(L10n.text("Закрыть настройки", "Close settings"))
+            .help(L10n.text("Закрыть настройки", "Close settings"))
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 14)
@@ -113,26 +114,27 @@ struct SettingsView: View {
 
     private var footer: some View {
         VStack(alignment: .trailing, spacing: 6) {
-            if let message = state.persistenceError ?? (saveFailed ? "Не удалось сохранить размеры сетки." : nil) {
+            let failure = saveFailed ? L10n.text("Не удалось сохранить размеры сетки.", "Couldn’t save the grid size.") : nil
+            if let message = state.persistenceError ?? failure {
                 Text(message)
                     .font(.footnote)
                     .foregroundStyle(.orange)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
             HStack {
-                Text("Размеры")
+                Text(L10n.text("Размеры", "Grid size"))
                     .font(.ui(12, .medium))
                     .foregroundStyle(theme.textDim)
                 Spacer()
-                Button("Отменить") {
+                Button(L10n.text("Отменить", "Cancel")) {
                     state.resetGridSettingsPreview()
                     saveFailed = false
                 }
-                .help("Вернуть сохранённые размеры сетки")
+                .help(L10n.text("Вернуть сохранённые размеры сетки", "Restore the saved grid size"))
                 Button {
                     saveFailed = !state.applyGridSettingsPreview()
                 } label: {
-                    Text("Применить")
+                    Text(L10n.text("Применить", "Apply"))
                         .font(.ui(12, .semibold))
                         .foregroundStyle(theme.onAccent)
                         .padding(.horizontal, 12).frame(height: 27)
@@ -149,28 +151,32 @@ struct SettingsView: View {
 
     private var settingsForm: some View {
         Form {
+            Section {
+                LanguagePicker(state: state)
+            }
+
             UpdateChannelSection()
 
-            Section("Мастерская") {
-                Toggle("Показывать полку", isOn: binding(\.showWorkshop))
-                    .help("Если скрыть полку, все ярлыки сохранятся")
+            Section(L10n.text("Мастерская", "Workshop")) {
+                Toggle(L10n.text("Показывать полку", "Show shelf"), isOn: binding(\.showWorkshop))
+                    .help(L10n.text("Если скрыть полку, все ярлыки сохранятся", "Hiding the shelf keeps all your shortcuts"))
                 if state.settings.showWorkshop {
-                    sizeControl("Значки полки", value: previewBinding(\.workshopIconSize), limits: 32 ... 96)
+                    sizeControl(L10n.text("Значки полки", "Shelf icons"), value: previewBinding(\.workshopIconSize), limits: 32 ... 96)
                 }
                 AgentPromptButton()
             }
 
-            Section("Оформление") {
+            Section(L10n.text("Оформление", "Appearance")) {
                 HStack(spacing: 10) {
-                    themeButton(.graphite, label: "Графит")
-                    themeButton(.orchestra, label: "Лана Оркестра")
+                    themeButton(.graphite, label: L10n.text("Графит", "Graphite"))
+                    themeButton(.orchestra, label: L10n.text("Лана Оркестра", "Lana Orchestra"))
                 }
                 Button { editingTheme = true } label: {
                     HStack(spacing: 8) {
-                        Text("Цвета и тени")
+                        Text(L10n.text("Цвета и тени", "Colors and shadows"))
                         Spacer()
                         if state.settings.customTheme != nil {
-                            Text("Свои").font(.ui(12)).foregroundStyle(theme.textDim)
+                            Text(L10n.text("Свои", "Custom")).font(.ui(12)).foregroundStyle(theme.textDim)
                         }
                         HStack(spacing: -3) {
                             let colors = [theme.accent, theme.surface, theme.text]
@@ -187,10 +193,10 @@ struct SettingsView: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .accessibilityHint("Настроить тему с предпросмотром")
-                Picker("Фон", selection: backgroundKindBinding) {
-                    Text("Градиент").tag(BackgroundKind.gradient)
-                    Text("Изображение").tag(BackgroundKind.image)
+                .accessibilityHint(L10n.text("Настроить тему с предпросмотром", "Customize your theme with a live preview"))
+                Picker(L10n.text("Фон", "Background"), selection: backgroundKindBinding) {
+                    Text(L10n.text("Градиент", "Gradient")).tag(BackgroundKind.gradient)
+                    Text(L10n.text("Изображение", "Image")).tag(BackgroundKind.image)
                 }
                 if case .image(let path) = state.settings.background {
                     HStack {
@@ -199,15 +205,17 @@ struct SettingsView: View {
                             .truncationMode(.middle)
                             .foregroundStyle(theme.textDim)
                         Spacer()
-                        Button("Выбрать…", action: chooseBackgroundImage)
+                        Button(L10n.text("Выбрать…", "Choose…"), action: chooseBackgroundImage)
                     }
                 }
             }
 
-            Section("Сетка") {
-                Stepper("Столбцы  \(gridDraft.columns)", value: previewBinding(\.columns), in: 3 ... 12)
-                Stepper("Строки  \(gridDraft.rows)", value: previewBinding(\.rows), in: 2 ... 10)
-                sizeControl("Значки сетки", value: previewBinding(\.iconSize), limits: 48 ... 192)
+            Section(L10n.text("Сетка", "Grid")) {
+                Stepper(L10n.text("Столбцы  \(gridDraft.columns)", "Columns  \(gridDraft.columns)"),
+                        value: previewBinding(\.columns), in: 3 ... 12)
+                Stepper(L10n.text("Строки  \(gridDraft.rows)", "Rows  \(gridDraft.rows)"),
+                        value: previewBinding(\.rows), in: 2 ... 10)
+                sizeControl(L10n.text("Значки сетки", "Grid icons"), value: previewBinding(\.iconSize), limits: 48 ... 192)
             }
         }
         .formStyle(.grouped)
@@ -243,19 +251,21 @@ struct SettingsView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .help("Применить тему «\(label)» и её штатные цвета")
-        .accessibilityLabel("Тема \(label)")
-        .accessibilityHint("Применить сразу и сбросить свои цвета и тени")
+        .help(L10n.text("Применить тему «\(label)» и её штатные цвета", "Apply \(label) with its default colors"))
+        .accessibilityLabel(L10n.text("Тема \(label)", "\(label) theme"))
+        .accessibilityHint(L10n.text("Применить сразу и сбросить свои цвета и тени", "Apply now and reset custom colors and shadows"))
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
     private func sizeControl(_ name: String, value: Binding<Double>,
                              limits: ClosedRange<Double>) -> some View {
-        VStack(spacing: 2) {
+        let points = Int(value.wrappedValue)
+        let size = L10n.text("\(points) пт", "\(points) pt")
+        return VStack(spacing: 2) {
             HStack {
                 Text(name)
                 Spacer()
-                Text("\(Int(value.wrappedValue)) пт")
+                Text(size)
                     .monospacedDigit()
                     .foregroundStyle(theme.textDim)
             }
@@ -263,7 +273,7 @@ struct SettingsView: View {
             Slider(value: value, in: limits, step: 4)
                 .labelsHidden()
                 .accessibilityLabel(name)
-                .accessibilityValue("\(Int(value.wrappedValue)) пт")
+                .accessibilityValue(size)
         }
     }
 
@@ -279,11 +289,11 @@ struct SettingsView: View {
                 Button(action: openStorage) {
                     HStack(spacing: 10) {
                         Image(systemName: "folder").foregroundStyle(theme.accent)
-                        Text("Хранение данных")
+                        Text(L10n.text("Хранение данных", "Data Storage"))
                         Spacer()
                         if state.storageError != nil || state.workshopLocationError != nil {
                             Image(systemName: "exclamationmark.triangle.fill")
-                                .foregroundStyle(.orange).accessibilityLabel("Папка недоступна")
+                                .foregroundStyle(.orange).accessibilityLabel(L10n.text("Папка недоступна", "Folder unavailable"))
                         }
                         Image(systemName: "chevron.right").foregroundStyle(theme.textDim)
                     }
@@ -291,31 +301,36 @@ struct SettingsView: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .accessibilityHint("Папки профиля и проектов, экспорт и импорт")
+                .accessibilityHint(L10n.text("Папки профиля и проектов, экспорт и импорт", "Profile and project folders, export and import"))
             }
 
-            Section("Поведение") {
-                Toggle("Уменьшить движение", isOn: binding(\.reduceMotion))
-                Toggle("Значок в строке меню", isOn: binding(\.showMenuBarIcon))
-                Picker("Мини-иконки в папке", selection: binding(\.groupMiniGrid)) {
+            Section(L10n.text("Поведение", "Behavior")) {
+                Toggle(L10n.text("Уменьшить движение", "Reduce motion"), isOn: binding(\.reduceMotion))
+                Toggle(L10n.text("Значок в строке меню", "Show menu bar icon"), isOn: binding(\.showMenuBarIcon))
+                Picker(L10n.text("Мини-иконки в папке", "Folder preview"), selection: binding(\.groupMiniGrid)) {
                     Text("2 × 2").tag(2)
                     Text("3 × 3").tag(3)
                 }
                 VStack(alignment: .leading) {
-                    Text(String(format: "Задержка у края при переносе  %.1f с",
-                                state.settings.edgeFlipDelay))
+                    let delay = L10n.text("Задержка у края при переносе", "Page turn delay at edge")
+                    let value = String(format: L10n.text("%.1f с", "%.1f s"), state.settings.edgeFlipDelay)
+                    Text("\(delay)  \(value)").accessibilityHidden(true)
                     Slider(value: binding(\.edgeFlipDelay), in: 0.3 ... 3.0, step: 0.1)
+                        .accessibilityLabel(delay)
+                        .accessibilityValue(value)
                 }
             }
 
             // Единственное место, где режим 2 включается и выключается.
             // Ни IPC, ни URL-схема, ни правка settings.json этого не умеют:
             // глагола, расширяющего собственные права, у модели нет.
-            Section("Управление агентом") {
-                Toggle("Лана за пультом", isOn: controlModeBinding)
+            Section(L10n.text("Управление агентом", "Agent control")) {
+                Toggle(L10n.text("Лана за пультом", "Lana in Control"), isOn: controlModeBinding)
                 Text(state.controlMode
-                     ? "Агент может управлять полкой, обновлять список приложений, менять тему, другие настройки и раскладку. Чтобы он сохранил тему, закрой настройки."
-                     : "Включи, чтобы разрешить агенту управлять полкой, обновлять список приложений, менять тему, другие настройки и раскладку.")
+                     ? L10n.text("Агент может управлять полкой, обновлять список приложений, менять тему, другие настройки и раскладку. Чтобы он сохранил тему, закрой настройки.",
+                                 "Your agent can manage the shelf, rescan apps, and change your theme, settings and layout. Close Settings to let the agent save a theme.")
+                     : L10n.text("Включи, чтобы разрешить агенту управлять полкой, обновлять список приложений, менять тему, другие настройки и раскладку.",
+                                 "Allow your agent to manage the shelf, rescan apps, and change your theme, settings and layout."))
                     .font(.footnote)
                     .foregroundStyle(.secondary)
 
@@ -324,11 +339,14 @@ struct SettingsView: View {
                 // правила, поэтому Антон видит это здесь, а не только в логах.
                 if state.settingsFileMentionsControlMode {
                     Label {
-                        Text("В settings.json встретился ключ «controlMode» — "
-                             + "значение проигнорировано. Режим хранится отдельно "
-                             + "и включается только этим тумблером. Ключ в файле "
-                             + "означает, что кто-то пробовал включить режим "
-                             + "мимо тебя — стоит посмотреть, кто правил файл.")
+                        Text(L10n.text(
+                            "В settings.json встретился ключ «controlMode» — "
+                                + "значение проигнорировано. Режим хранится отдельно "
+                                + "и включается только этим тумблером. Ключ в файле "
+                                + "означает, что кто-то пробовал включить режим "
+                                + "мимо тебя — стоит посмотреть, кто правил файл.",
+                            "Setka ignored the controlMode key in settings.json. Only this switch can grant access. Check who edited the file."
+                        ))
                     } icon: {
                         Image(systemName: "exclamationmark.triangle.fill")
                     }
@@ -339,20 +357,20 @@ struct SettingsView: View {
                 receipt
             }
 
-            Section("Раскладка") {
-                Button("Пересканировать приложения") { state.rescan() }
+            Section(L10n.text("Раскладка", "Layout")) {
+                Button(L10n.text("Пересканировать приложения", "Rescan apps")) { state.rescan() }
                 if let kind = confirmRebuild {
                     rebuildConfirmation(kind)
                 } else {
-                    Button("Перестроить по алфавиту") { confirmRebuild = .alphabetical }
-                    Button("Перестроить по категориям") { confirmRebuild = .categories }
+                    Button(L10n.text("Перестроить по алфавиту", "Rebuild alphabetically")) { confirmRebuild = .alphabetical }
+                    Button(L10n.text("Перестроить по категориям", "Rebuild by category")) { confirmRebuild = .categories }
                 }
             }
 
-            Section("Файлы") {
-                LabeledContent("Настройки", value: "settings.json")
-                LabeledContent("Раскладка", value: "layout.json")
-                Button("Показать в Finder") {
+            Section(L10n.text("Файлы", "Files")) {
+                LabeledContent(L10n.text("Настройки", "Settings"), value: "settings.json")
+                LabeledContent(L10n.text("Раскладка", "Layout"), value: "layout.json")
+                Button(L10n.text("Показать в Finder", "Show in Finder")) {
                     let directory = state.storageDirectory
                     NSWorkspace.shared.activateFileViewerSelecting(
                         [directory.appendingPathComponent("settings.json"),
@@ -369,12 +387,12 @@ struct SettingsView: View {
         VStack(alignment: .leading, spacing: 8) {
             Text(kind.title)
                 .font(.headline)
-            Text("Текущий порядок страниц и группы будут потеряны.")
+            Text(L10n.text("Текущий порядок страниц и группы будут потеряны.", "You’ll lose your current page order and folders."))
                 .font(.footnote)
                 .foregroundStyle(.secondary)
             HStack {
-                Button("Отмена") { confirmRebuild = nil }
-                Button("Перестроить", role: .destructive) {
+                Button(L10n.text("Отмена", "Cancel")) { confirmRebuild = nil }
+                Button(L10n.text("Перестроить", "Rebuild"), role: .destructive) {
                     confirmRebuild = nil
                     switch kind {
                     case .alphabetical: state.rebuildAlphabetical()
@@ -396,11 +414,11 @@ struct SettingsView: View {
     private var receipt: some View {
         VStack(alignment: .leading, spacing: 10) {
             if state.receipts.isEmpty {
-                Text("Действий не от тебя пока не было.")
+                Text(L10n.text("Действий не от тебя пока не было.", "No actions from other sources yet."))
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             } else {
-                Text("Последние действия не от тебя")
+                Text(L10n.text("Последние действия не от тебя", "Recent actions from other sources"))
                     .font(.footnote.weight(.semibold))
                 ForEach(state.receipts) { entry in
                     VStack(alignment: .leading, spacing: 2) {
@@ -411,7 +429,7 @@ struct SettingsView: View {
                             Text(entry.operation.title)
                                 .font(.footnote)
                             Spacer(minLength: 8)
-                            Text(entry.actor.rawValue)
+                            Text(entry.actor.receiptLabel)
                                 .font(.footnote)
                                 .foregroundStyle(.secondary)
                             Text(entry.result.title)
@@ -420,7 +438,7 @@ struct SettingsView: View {
                         if let reason = entry.reasonSelfReported {
                             // Приглушённо и с подписью: это самоотчёт модели,
                             // проверить его нечем. Показываем — но не как факт.
-                            Text("По словам модели, «\(reason)»")
+                            Text(L10n.text("По словам модели, «\(reason)»", "The model reported “\(reason)”"))
                                 .font(.caption)
                                 .foregroundColor(theme.textDim)
                                 .fixedSize(horizontal: false, vertical: true)
@@ -432,11 +450,11 @@ struct SettingsView: View {
             // ни была: откат нужен и Антону. Показывается, только пока снимок
             // подходит к текущему состоянию.
             if let target = state.undoTarget {
-                Button("Отменить: \(target.operation.title.lowercased())") {
+                Button(L10n.text("Отменить: \(target.operation.title.lowercased())", "Undo “\(target.operation.title)”")) {
                     state.undo(entryID: target.id)
                 }
             } else {
-                Text("Отменять нечего: снимка под текущее состояние нет.")
+                Text(L10n.text("Отменять нечего: снимка под текущее состояние нет.", "Nothing to undo. No snapshot matches the current state."))
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -508,5 +526,18 @@ struct SettingsView: View {
                 }
             }
         )
+    }
+}
+
+private extension SetkaActor {
+    // Keep the journal’s serialized identifiers independent of the display language.
+    var receiptLabel: String {
+        switch self {
+        case .human: L10n.text(rawValue, "user")
+        case .agent: L10n.text(rawValue, "agent")
+        case .lana: L10n.text(rawValue, "Lana")
+        case .file: L10n.text(rawValue, "file")
+        case .unknown: L10n.text(rawValue, "unknown")
+        }
     }
 }

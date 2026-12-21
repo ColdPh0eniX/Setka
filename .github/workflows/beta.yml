@@ -25,9 +25,13 @@ jobs:
         run: |
           set -euo pipefail
           app="dist/Setka.app"
-          for doc in LICENSE README.md AGENTS.md GUIDE.md WORKSHOP_STANDARD.md THIRD_PARTY.md PUBLICATION.md EXPERIENCE.md; do
+          for doc in LICENSE README.md README.en.md AGENTS.md AGENTS.en.md GUIDE.md GUIDE.en.md WORKSHOP_STANDARD.md THIRD_PARTY.md PUBLICATION.md EXPERIENCE.md; do
             cmp "$doc" "$app/Contents/Resources/$doc"
           done
+          for art in banner-ru banner-en shelf-ru shelf-en; do
+            cmp "docs/images/$art.png" "$app/Contents/Resources/docs/images/$art.png"
+          done
+          "$app/Contents/MacOS/setka-cli" language help | grep -q 'language set'
           "$app/Contents/MacOS/setka-cli" theme help | grep -q 'theme preview'
           "$app/Contents/MacOS/setka-cli" about | grep -q 'https://lanaorchestra.com/'
           "$app/Contents/MacOS/setka-cli" storage help | grep -q 'storage preview'

@@ -44,26 +44,47 @@ public struct IPCStorageRequest: Codable, Equatable, Sendable {
 }
 
 public enum StorageArguments {
-    public static let usage = """
-    setka-cli storage status
-    setka-cli storage open --reason "зачем"
-    setka-cli storage export --reason "зачем"
-    setka-cli storage preview --name Setka.json
+    public static var usage: String {
+        L10n.text("""
+        setka-cli storage status
+        setka-cli storage open --reason "зачем"
+        setka-cli storage export --reason "зачем"
+        setka-cli storage preview --name Setka.json
 
-    status показывает папки и доступные команды. Остальные команды требуют
-    включённого режима «Лана за пультом». Для open и export укажи причину
-    до 200 знаков. open запрашивает «Хранение данных» только в уже видимой
-    Сетке, когда нет открытого редактора или диалога.
+        status показывает папки и доступные команды. Остальные команды требуют
+        включённого режима «Лана за пультом». Для open и export укажи причину
+        до 200 знаков. open запрашивает «Хранение данных» только в уже видимой
+        Сетке, когда нет открытого редактора или диалога.
 
-    export создаёт новый JSON в папке Transfers внутри storageHome и возвращает
-    exportedPath. Если ответ потерялся, проверь эту папку до повтора.
-    preview сверяет файл из Transfers с приложениями этого Mac без изменений.
-    Укажи только имя из 1…100 латинских букв, цифр, дефисов или подчёркиваний
-    и расширение .json. Имя не может начинаться с двух дефисов.
-    matched, missing и added показывают число совпадений, отсутствующих
-    приложений и сохранённых местных приложений соответственно.
-    Папки выбирает и импорт подтверждает человек в «Хранении данных».
-    """
+        export создаёт новый JSON в папке Transfers внутри storageHome и возвращает
+        exportedPath. Если ответ потерялся, проверь эту папку до повтора.
+        preview сверяет файл из Transfers с приложениями этого Mac без изменений.
+        Укажи только имя из 1…100 латинских букв, цифр, дефисов или подчёркиваний
+        и расширение .json. Имя не может начинаться с двух дефисов.
+        matched, missing и added показывают число совпадений, отсутствующих
+        приложений и сохранённых местных приложений соответственно.
+        Папки выбирает и импорт подтверждает человек в «Хранении данных».
+        """, """
+        setka-cli storage status
+        setka-cli storage open --reason "why"
+        setka-cli storage export --reason "why"
+        setka-cli storage preview --name Setka.json
+
+        Use status to check folders and available actions. Other commands require
+        “Lana in Control”. For open and export, give a reason of up to 200 characters.
+        The open command shows Data Storage only when Setka is visible and no
+        editor or dialog is open.
+
+        Each export creates a new JSON file in the Transfers folder under storageHome
+        and returns exportedPath. If the connection drops, check that folder first.
+        Use preview to compare the file with the apps on this Mac without importing.
+        Specify only the file name. Use 1 to 100 ASCII letters, digits, hyphens or
+        underscores followed by .json. The name cannot start with two hyphens.
+        The matched, missing and added counts show matches, missing apps and local
+        apps kept separately. The owner chooses folders and confirms imports in
+        Data Storage.
+        """)
+    }
 
     public static func request(_ arguments: [String]) throws -> IPCRequest {
         guard let first = arguments.first, let action = IPCStorageAction(rawValue: first)

@@ -1,4 +1,5 @@
 import AppKit
+import SetkaCore
 
 /// Иконка в меню-баре (NSStatusItem): сцена MenuBarExtra с биндингом в AppState
 /// душила обслуживание главной очереди, поэтому классический AppKit.
@@ -7,19 +8,21 @@ final class StatusItemController: NSObject {
     static let shared = StatusItemController()
 
     private var statusItem: NSStatusItem?
+    private var usesEnglish = false
 
     func update(visible: Bool) {
         if visible {
-            guard statusItem == nil else { return }
-            let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+            guard statusItem == nil || usesEnglish != L10n.isEnglish else { return }
+            usesEnglish = L10n.isEnglish
+            let item = statusItem ?? NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
             item.button?.image = NSImage(systemSymbolName: "square.grid.3x3",
-                                         accessibilityDescription: "Сетка")
+                                         accessibilityDescription: L10n.text("Сетка", "Setka"))
 
             let menu = NSMenu()
-            menu.addItem(makeItem("Показать / скрыть", #selector(toggleOverlay)))
-            menu.addItem(makeItem("Настройки…", #selector(openSettings), key: ","))
+            menu.addItem(makeItem(L10n.text("Показать / скрыть", "Show or Hide"), #selector(toggleOverlay)))
+            menu.addItem(makeItem(L10n.text("Настройки…", "Settings…"), #selector(openSettings), key: ","))
             menu.addItem(.separator())
-            menu.addItem(makeItem("Завершить Сетку", #selector(quit), key: "q"))
+            menu.addItem(makeItem(L10n.text("Завершить Сетку", "Quit Setka"), #selector(quit), key: "q"))
             item.menu = menu
             statusItem = item
         } else if let item = statusItem {
